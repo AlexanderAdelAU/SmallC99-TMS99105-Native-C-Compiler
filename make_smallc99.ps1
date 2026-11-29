@@ -414,9 +414,9 @@ if ($dataA99 -notmatch '(?is)op2:.*?WORD[ \t]+57,73,3,20,55,44,23,48,36,74,6,1.*
     throw "*** BUILD FAILED: generated CC_DATA.A99 does not contain unsigned op2 dispatch 74/17/50"
 }
 
-# PCODE 74 requires 75 two-byte entries.
-if ($cgA99 -notmatch '(?im)^code:[ \t]+BSS[ \t]+150\b') {
-    throw "*** BUILD FAILED: generated CC_CG99.A99 code[] is not 75 entries (150 bytes)"
+# PCODE 75 adds an indexed local-word load (76 two-byte entries).
+if ($cgA99 -notmatch '(?im)^code:[ \t]+BSS[ \t]+152\b') {
+    throw "*** BUILD FAILED: generated CC_CG99.A99 code[] is not 76 entries (152 bytes)"
 }
 
 function Require-GeneratedDirectTemplate {
