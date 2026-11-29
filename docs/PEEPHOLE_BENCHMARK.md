@@ -9,9 +9,15 @@ The same BYTE Sieve of Eratosthenes source (`SIEVE.C`, 10 iterations,
 | --- | ---: |
 | smallcp.exe | 8.7 s |
 | SMALLC99 (before optimisation) | 13.7 s |
+| SMALLC99 (Stage 1 indexed-load branch) | 12.1 s |
 
 SMALLC99 takes 5.0 s longer (approximately 57.5% longer elapsed time).
 The goal is to close this runtime gap without changing program output.
+
+The Stage 1 binary linked to 21,380 bytes (0x5384), and the SBC reported
+the expected `1899 primes.` The original pre-optimisation binary size
+was not retained, so 21,380 bytes is the size baseline for subsequent
+experiments. The elapsed-time saving was 1.6 seconds (11.7%).
 
 ## Stage 1 experiment
 
@@ -31,3 +37,9 @@ Validation before merge:
 5. Repeat SBC timings several times with the same timer and setup.
 
 No post-change timing is recorded until it has been measured on the SBC.
+
+## Stage 2 candidate (not yet measured)
+
+Add a narrowly matched indexed word store for `POINT1s, MOVE21,
+GETw1n, PUTwp1`, provided the address left in R3 is dead afterward.
+Record the next SBC timing and linked image size before widening the rule.
