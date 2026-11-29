@@ -340,10 +340,17 @@ qdump(end) int *end;
             }
             ++i;
         }
+        if(qnext + 2 < qtail
+        && (qnext[2] == NE10f || qnext[2] == EQ10f)
+        && fusecmp(qnext[0], qnext[2] == NE10f, qnext[3])) {
+            qnext = qnext + 4;          /* comparison and test, done */
+            continue;
+        }
         if(qnext < qtail) ccout(qnext[0], qnext[1]);
         qnext = qnext + 2;
     }
 }
+
 
 /*
 ** code[] must stay clear of >80C0->80DF.  The mapper also decodes a
