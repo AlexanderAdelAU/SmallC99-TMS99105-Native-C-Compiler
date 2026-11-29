@@ -20,8 +20,8 @@
  *   BDOS     BDOS61.A99 function numbers and FCB layout, with files kept
  *            in a host folder as 512-byte records.  Entered by CALL @>0084
  *            (the application vector), @>02F6 (BGATE) or @>E000.
- *   Shell    SHELLV65.A99: command line at >0250 ending CR LF, CMDL_SIZE
- *            including both, FREEMEM/MEMLIMIT, the EXE chain-block loader
+ *   Shell    SHELLV65.A99: command line at >0250 ending CR, CMDL_SIZE
+ *            including the CR, FREEMEM/MEMLIMIT, the EXE chain-block loader
  *            (LOADERCODE_EXE) and the flat COM loader (segments C/D on
  *            private page 1).  A program exits by reaching >0080.
  *
@@ -31,6 +31,7 @@
  *   -r       pass console CR through unchanged (default: drop CR)
  *   -s       print instruction count and speed to stderr after each run
  *   -t       trace every instruction to stderr (very slow)
+ *   -b       trace BDOS calls to stderr
  * Each command runs like a line typed at the shell prompt.  The exit
  * status is non-zero if any program faulted or ran out of instructions.
  */
@@ -94,7 +95,7 @@ static inline void FWW(u16 a, u16 v) { a &= 0xFFFE; mem[0][a] = v >> 8; mem[0][a
 /* ------------------------------------------------------------------ */
 
 static unsigned long long icount, ilimit = 20000ULL * 1000000ULL;
-static int trace, keepcr, stats;
+static int trace, keepcr, stats, btrace;
 static int running, fault;
 static const char *hostdir = ".";
 
@@ -1255,13 +1256,15 @@ static int run_command(const char *line)
     type = m->type;
     if (!(img = slurp(path, &len))) { fprintf(stderr, "sbcemu: cannot read %s\n", path); return 1; }
 
-    /* command line: as typed, CR LF, size counting both (GODOCMD) */
+    /* command line as GODOCMD leaves it: the text, CR, NUL, with a
+       count that includes the CR (OUTCHAR echoes CR as CR LF and hands
+       back LF, so R4 is one past the CR).  IOLIB's _setargs blanks the
+       byte at count-1, i.e. the CR. */
     k = (int)strlen(cmd);
     for (i = 0; i < k; i++) FWB((u16)(CMDLINE + i), (u8)cmd[i]);
     FWB((u16)(CMDLINE + k), 0x0D);
-    FWB((u16)(CMDLINE + k + 1), 0x0A);
-    FWB((u16)(CMDLINE + k + 2), 0);
-    FWW(CMDL_SIZE, (u16)(k + 2));
+    FWB((u16)(CMDLINE + k + 1), 0);
+    FWW(CMDL_SIZE, (u16)(k + 1));
     FWB(CMDLINE - 1, 0);
     common_init();
 
@@ -1300,8 +1303,13 @@ static int run_command(const char *line)
             u16 at = PC;
             if (at == 0x0080 || at == 0x02F0) { running = 0; break; }      /* exit */
             if (at == 0x0084 || at == 0x02F6 || at == 0xE000) {            /* BDOS */
-                u16 r = bdos(REG(2), REG(3));
-                u16 sp;
+                u16 r, sp;
+                char bn[12] = "";
+                if (btrace && REG(2) >= 15 && REG(2) != 26 && REG(3) < 0xFFF0) fcbname(REG(3), bn);
+                r = bdos(REG(2), REG(3));
+                if (btrace && REG(2) > 2)
+                    fprintf(stderr, "BDOS %2u %04X %-11s CRN=%u RELR=%u FSZ=%u -> %04X\n", REG(2), REG(3), bn,
+                            FRW((u16)(REG(3) + F_CRN)), FRW((u16)(REG(3) + F_RELR)), FRW((u16)(REG(3) + F_FSZ)), r);
                 SETREG(1, r);
                 if (!running) break;
                 sp = FRW((u16)(WP + 20));
@@ -1336,10 +1344,11 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-r")) keepcr = 1;
         else if (!strcmp(argv[i], "-s")) stats = 1;
         else if (!strcmp(argv[i], "-t")) trace = 1;
+        else if (!strcmp(argv[i], "-b")) btrace = 1;
         else { fprintf(stderr, "sbcemu: unknown option %s\n", argv[i]); return 2; }
     }
     if (i >= argc) {
-        fprintf(stderr, "usage: sbcemu [-d dir] [-m Minstr] [-r] [-s] [-t] \"COMMAND ARGS\" ...\n");
+        fprintf(stderr, "usage: sbcemu [-d dir] [-m Minstr] [-r] [-s] [-t] [-b] \"COMMAND ARGS\" ...\n");
         return 2;
     }
     loadmeta();

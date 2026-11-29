@@ -1,2 +1,6 @@
 # Build output: make_smallc99.ps1 deletes and recreates it every run
 build_tms/
+
+# sbcemu build output
+tools/sbcemu/sbcemu
+tools/sbcemu/sbcemu.exe
