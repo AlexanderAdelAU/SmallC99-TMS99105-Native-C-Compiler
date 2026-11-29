@@ -81,6 +81,7 @@
 #define SWITCH   72
 #define XOR12    73
 #define LSR12    74
+#define GETw1s   75
 #define GETw2m   89
 
 #define NAME      7
@@ -180,6 +181,27 @@ int *start;
     snext = 0;
 }
 
+/* Conservative R3 liveness check for a prospective indexed load.
+   Stop at any instruction whose R3 behaviour is not explicitly known. */
+r3dead(pp, end)
+int *pp;
+int *end;
+{
+    int op;
+    while(pp < end) {
+        op = pp[0];
+        if(op == MOVE21 || op == GETw2n || op == POP2)
+            return 1;
+        if(op != PUSH1 && op != GETw1n && op != GETw1m &&
+           op != GETb1m && op != GETb1mu && op != rINC1 &&
+           op != rDEC1 && op != COM1 && op != ANEG1 &&
+           op != DBL1)
+            return 0;
+        pp = pp + 2;
+    }
+    return 0;
+}
+
 dumpstage()
 {
     int *end;
@@ -188,6 +210,19 @@ dumpstage()
     snext = stage;
 
     while(snext < end) {
+        /* A local word load normally expands to:
+           POINT1s(offset), MOVE21, GETw1p(0).
+           Its old R3 value is the computed address. We may omit
+           that side effect only if R3 is dead before its next use. */
+        if(snext + 8 <= end && snext[0] == POINT1s &&
+           snext[2] == MOVE21 && snext[4] == GETw1p &&
+           snext[5] == 0) {
+            if(r3dead(snext + 6, end)) {
+                R_CCOUT(GETw1s, snext[1]);
+                snext = snext + 6;
+                continue;
+            }
+        }
         R_CCOUT(snext[0], snext[1]);
         snext = snext + 2;
     }
