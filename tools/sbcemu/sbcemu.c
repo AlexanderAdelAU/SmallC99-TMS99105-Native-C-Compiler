@@ -32,6 +32,8 @@
  *   -s       print instruction count and speed to stderr after each run
  *   -t       trace every instruction to stderr (very slow)
  *   -b       trace BDOS calls to stderr
+ *   -k       BDOS calls preserve R0, R2-R9, R11, R12 (by default they
+ *            are scribbled on, as the real BDOS is free to do)
  *   -u SEED  fill all 1MB with pseudo-random bytes first, as real RAM
  *            holds garbage: catches reads of memory nobody initialised
  * Each command runs like a line typed at the shell prompt.  The exit
@@ -121,7 +123,8 @@ static inline void FWW(u16 a, u16 v) { a &= 0xFFFE; mem[0][a] = v >> 8; mem[0][a
 
 static unsigned long long icount, ilimit = 20000ULL * 1000000ULL;
 static int trace, keepcr, stats, btrace;
-static unsigned fillseed;            /* -u: power-on garbage, not zeros */
+static unsigned fillseed;
+static int keepregs;                 /* -k: BDOS preserves registers */            /* -u: power-on garbage, not zeros */
 static int running, fault;
 static const char *hostdir = ".";
 
@@ -1329,13 +1332,26 @@ static int run_command(const char *line)
             u16 at = PC;
             if (at == 0x0080 || at == 0x02F0) { running = 0; break; }      /* exit */
             if (at == 0x0084 || at == 0x02F6 || at == 0xE000) {            /* BDOS */
-                u16 r, sp;
+                u16 r, sp, fn = REG(2), arg = REG(3);
                 char bn[12] = "";
-                if (btrace && REG(2) >= 15 && REG(2) != 26 && REG(3) < 0xFFF0) fcbname(REG(3), bn);
-                r = bdos(REG(2), REG(3));
-                if (btrace && REG(2) > 2)
-                    fprintf(stderr, "BDOS %2u %04X %-11s CRN=%u RELR=%u FSZ=%u -> %04X\n", REG(2), REG(3), bn,
-                            FRW((u16)(REG(3) + F_CRN)), FRW((u16)(REG(3) + F_RELR)), FRW((u16)(REG(3) + F_FSZ)), r);
+                if (btrace && fn >= 15 && fn != 26 && arg < 0xFFF0) fcbname(arg, bn);
+                r = bdos(fn, arg);
+                if (btrace && fn > 2)
+                    fprintf(stderr, "BDOS %2u %04X %-11s CRN=%u RELR=%u FSZ=%u -> %04X\n", fn, arg, bn,
+                            FRW((u16)(arg + F_CRN)), FRW((u16)(arg + F_RELR)), FRW((u16)(arg + F_FSZ)), r);
+                /* The real BDOS runs in the caller's workspace and leaves
+                   R0, R2-R9, R11 and R12 as its own code left them; only
+                   R1 (and R3 from SEARCH) mean anything.  Scribble on the
+                   rest so code that keeps a value in a register across a
+                   call that can reach the BDOS fails here as it does on
+                   the board.  -k keeps them instead. */
+                if (!keepregs) {
+                    static const int junk[] = { 0, 2, 4, 5, 6, 7, 8, 9, 11, 12 };
+                    unsigned q;
+                    for (q = 0; q < sizeof junk / sizeof junk[0]; q++)
+                        SETREG(junk[q], 0xDEAD ^ (u16)(q * 0x1111) ^ (u16)icount);
+                    if (!(fn == 17 || fn == 18)) SETREG(3, 0xBEEF ^ (u16)icount);
+                }
                 SETREG(1, r);
                 if (!running) break;
                 sp = FRW((u16)(WP + 20));
@@ -1371,11 +1387,12 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-s")) stats = 1;
         else if (!strcmp(argv[i], "-t")) trace = 1;
         else if (!strcmp(argv[i], "-b")) btrace = 1;
+        else if (!strcmp(argv[i], "-k")) keepregs = 1;
         else if (!strcmp(argv[i], "-u") && i + 1 < argc) fillseed = (unsigned)strtoul(argv[++i], 0, 0) | 1;
         else { fprintf(stderr, "sbcemu: unknown option %s\n", argv[i]); return 2; }
     }
     if (i >= argc) {
-        fprintf(stderr, "usage: sbcemu [-d dir] [-m Minstr] [-r] [-s] [-t] [-b] [-u seed] \"COMMAND ARGS\" ...\n");
+        fprintf(stderr, "usage: sbcemu [-d dir] [-m Minstr] [-r] [-s] [-t] [-b] [-k] [-u seed] \"COMMAND ARGS\" ...\n");
         return 2;
     }
     if (fillseed) {
