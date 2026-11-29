@@ -12,8 +12,8 @@
 #
 # Compiles every program in tests/ and src/fixtures/ (names cut to 8.3,
 # as on the SBC), checks the planted errors in ERRTEST, then assembles,
-# links and runs LANGTEST, STRUCTTEST, PTRTEST and ARRTEST and checks
-# their pass lines.  Exit status 0 only if everything passed.
+# links and runs LANGTEST, STRUCTTEST, PTRTEST and ARRTEST (and CMPTEST
+# where the branch has it) and checks their pass lines.  Exit status 0 only if everything passed.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -43,6 +43,8 @@ cp "$exe" "$work/SMALLC99.EXE"
 cp "$bindir/R99.COM" "$bindir/LINK99.EXE" "$work/"
 cp "$repo/lib/iolib99.LIB" "$work/IOLIB99.LIB"
 cp "$repo/lib/iolib99.NDX" "$work/IOLIB99.NDX"
+cp "$repo/lib/clib99.LIB" "$work/CLIB99.LIB"       # printf, for CMPTEST
+cp "$repo/lib/clib99.NDX" "$work/CLIB99.NDX"
 
 # 8.3 names: drop underscores, keep the first eight characters
 short() { local b; b=$(basename "$1" .C); b=${b//_/}; echo "${b:0:8}"; }
@@ -76,8 +78,10 @@ for n in "${names[@]}"; do
 done
 
 echo "== assemble, link and run"
-for t in LANGTEST STRUCTTE PTRTEST ARRTEST; do
-  run "R99 $t" >/dev/null 2>&1 && run "LINK99 $t.R99 IOLIB99.LIB" >/dev/null 2>&1 \
+progs="LANGTEST STRUCTTE PTRTEST ARRTEST"
+[ -e "$work/CMPTEST.C" ] && progs="$progs CMPTEST"
+for t in $progs; do
+  run "R99 $t" >/dev/null 2>&1 && run "LINK99 $t.R99 CLIB99.LIB IOLIB99.LIB" >/dev/null 2>&1 \
     && out=$(run "$t" 2>&1) || { echo "FAIL $t: build or run fault"; fail=1; continue; }
   line=$(printf '%s\n' "$out" | grep 'tests:')
   if printf '%s\n' "$out" | grep -q '^ALL .* PASSED'; then echo "pass $t  $line"
