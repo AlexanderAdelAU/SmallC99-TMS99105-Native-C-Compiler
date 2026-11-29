@@ -873,9 +873,14 @@ static void fmt3(u16 op)
     case 5:                                     /* STCR */
         n = D ? D : 16;
         a = ea(Ts, S, n <= 8 ? 1 : 2);
-        v = stcr((u16)((REG(12) >> 1) & 0x7FFF), n);
-        if (n <= 8) { v &= (1u << n) - 1; WB(a, (u8)v); cmpzb((u8)v); }
-        else { if (n < 16) v &= (1u << n) - 1; WW(a, (u16)v); cmpz((u16)v); }
+        {   u16 base = (u16)((REG(12) >> 1) & 0x7FFF);
+            v = stcr(base, n);
+            /* the map registers sit on the byte-wide parallel CRU: STCR
+               of any width up to 8 returns the whole page byte */
+            if (!(base >= CRU_MAP && base < CRU_MAP + 16) && n < 16) v &= (1u << n) - 1;
+        }
+        if (n <= 8) { WB(a, (u8)v); cmpzb((u8)v); }
+        else { WW(a, (u16)v); cmpz((u16)v); }
         break;
     case 6:                                     /* MPY */
         s = RW(ea(Ts, S, 2));
