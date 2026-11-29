@@ -32,7 +32,7 @@
  *   -s       print instruction count and speed to stderr after each run
  *   -t       trace every instruction to stderr (very slow)
  *   -b       trace BDOS calls to stderr
- *   -k       BDOS calls preserve R0, R2-R9, R11, R12 (by default they
+ *   -k       BDOS calls preserve R0, R2-R8, R11, R12 (by default they
  *            are scribbled on, as the real BDOS is free to do)
  *   -u SEED  fill all 1MB with pseudo-random bytes first, as real RAM
  *            holds garbage: catches reads of memory nobody initialised
@@ -1340,13 +1340,14 @@ static int run_command(const char *line)
                     fprintf(stderr, "BDOS %2u %04X %-11s CRN=%u RELR=%u FSZ=%u -> %04X\n", fn, arg, bn,
                             FRW((u16)(arg + F_CRN)), FRW((u16)(arg + F_RELR)), FRW((u16)(arg + F_FSZ)), r);
                 /* The real BDOS runs in the caller's workspace and leaves
-                   R0, R2-R9, R11 and R12 as its own code left them; only
+                   R0, R2-R8, R11 and R12 as its own code left them (R9,
+                   the frame pointer, and R10 survive); only
                    R1 (and R3 from SEARCH) mean anything.  Scribble on the
                    rest so code that keeps a value in a register across a
                    call that can reach the BDOS fails here as it does on
                    the board.  -k keeps them instead. */
                 if (!keepregs) {
-                    static const int junk[] = { 0, 2, 4, 5, 6, 7, 8, 9, 11, 12 };
+                    static const int junk[] = { 0, 2, 4, 5, 6, 7, 8, 11, 12 };
                     unsigned q;
                     for (q = 0; q < sizeof junk / sizeof junk[0]; q++)
                         SETREG(junk[q], 0xDEAD ^ (u16)(q * 0x1111) ^ (u16)icount);
