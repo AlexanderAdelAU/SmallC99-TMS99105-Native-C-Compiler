@@ -15,7 +15,7 @@
 ** language, p-code ABI, runtime helpers, trampoline ABI, or OVLMGR implementation.
 */
 
-#define PCODEMAX 75
+#define PCODEMAX 76
 
 #define ADD12     1
 #define ADDSP     2
@@ -91,6 +91,7 @@
 #define SWITCH   72
 #define XOR12    73
 #define LSR12    74
+#define GETw1s   75
 
 extern char *code[];
 
@@ -211,6 +212,7 @@ setcodes5()
     code[GETw1m]  = ".\tMOV @<m>,R4\n";
     code[GETw1n]  = ".?\tLI R4,<n>?\tCLR R4?\n";
     code[GETw1p]  = ".?\tMOV @<n>(R3),R4?\tMOV *R3,R4?\n";
+    code[GETw1s]  = ".\tMOV @<n>(FP),R4\n";
     code[GETw2n]  = ".?\tLI R3,<n>?\tCLR R3?\n";
 }
 
