@@ -65,13 +65,16 @@ sed -i 's/\r$//' ./*.C ./*.A99 OVLMAP.TXT          # Windows text mode does this
 for f in ./*.C; do ln -sf "$(basename "$f")" "${f%.C}.c"; done   # smallcp opens NAME.c
 
 echo "== compile"
-for n in CC_RESIDENT CC_SCAN_SYM CC_DECL CC_DFUN CC_STMT CC_PREP CC_MACS CC_STMT_R \
-         CC_EXPR_A CC_EXPR_B CC_EXPR_C CC_EXPR_D CC_CD99 CC_CG99 CC_CG99T CC_CL99 CC_STRD CC_DATA; do
+# the module list is make_smallc99.ps1's own, so a branch that adds one builds
+modules=$(sed -n 's/^Compile-C "\([A-Z0-9_]*\)".*/\1/p' "$repo/make_smallc99.ps1")
+mainmod=$(sed -n 's/^Compile-C-Main "\([A-Z0-9_]*\)".*/\1/p' "$repo/make_smallc99.ps1")
+[ -n "$modules" ] && [ -n "$mainmod" ] || { echo "*** no Compile-C list in make_smallc99.ps1"; exit 1; }
+for n in $modules; do
   "$bin/smallcp" -C -M "$n" > "$n.CLOG" 2>&1 || true
   grep -q "Errors:[[:space:]]*0" "$n.CLOG" || { echo "*** compile $n"; tail -20 "$n.CLOG"; exit 1; }
 done
-"$bin/smallcp" -C SMALLC99 > SMALLC99.CLOG 2>&1 || true
-grep -q "Errors:[[:space:]]*0" SMALLC99.CLOG || { echo "*** compile SMALLC99"; tail -20 SMALLC99.CLOG; exit 1; }
+"$bin/smallcp" -C "$mainmod" > "$mainmod.CLOG" 2>&1 || true
+grep -q "Errors:[[:space:]]*0" "$mainmod.CLOG" || { echo "*** compile $mainmod"; tail -20 "$mainmod.CLOG"; exit 1; }
 
 echo "== assemble"
 overlays=$(awk '!/^#/ && NF >= 4 && $1 != "guest" {print $1}' OVLMAP.TXT)
