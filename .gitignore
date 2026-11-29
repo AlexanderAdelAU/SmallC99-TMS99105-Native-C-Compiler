@@ -4,3 +4,5 @@ build_tms/
 # sbcemu build output
 tools/sbcemu/sbcemu
 tools/sbcemu/sbcemu.exe
+tools/hostbuild/bin/
+build_lnx/

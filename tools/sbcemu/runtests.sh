@@ -5,8 +5,8 @@
 #
 #   -b BINDIR    folder holding R99.COM and LINK99.EXE (and SMALLC99.EXE
 #                unless -c is given), e.g. TMS99105-Native-Toolchain/bin
-#   -c EXE       the SMALLC99.EXE under test (default: build_tms/SMALLC99.EXE
-#                if it exists, else BINDIR/SMALLC99.EXE)
+#   -c EXE       the SMALLC99.EXE under test (default: build_lnx/ or
+#                build_tms/SMALLC99.EXE if one exists, else BINDIR's)
 #   -g GOLDDIR   compare every generated .A99 with GOLDDIR/NAME.A99
 #   --bless      write the generated .A99 files into GOLDDIR instead
 #
@@ -29,7 +29,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$bindir" ] || { echo "runtests: -b BINDIR (with R99.COM and LINK99.EXE) is required"; exit 2; }
 if [ -z "$exe" ]; then
-  if [ -f "$repo/build_tms/SMALLC99.EXE" ]; then exe="$repo/build_tms/SMALLC99.EXE"
+  if [ -f "$repo/build_lnx/SMALLC99.EXE" ]; then exe="$repo/build_lnx/SMALLC99.EXE"
+  elif [ -f "$repo/build_tms/SMALLC99.EXE" ]; then exe="$repo/build_tms/SMALLC99.EXE"
   else exe="$bindir/SMALLC99.EXE"; fi
 fi
 
@@ -57,6 +58,7 @@ cp "$repo"/src/fixtures/*.H "$work/" 2>/dev/null
 fail=0
 run() { "$emu" -d "$work" "$@"; }
 
+echo "== SMALLC99 under test: $exe"
 echo "== compile ${#names[@]} programs"
 for n in "${names[@]}"; do
   out=$(run "SMALLC99 $n" 2>&1); rc=$?
