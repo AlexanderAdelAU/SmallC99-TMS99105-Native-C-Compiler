@@ -82,6 +82,7 @@
 #define XOR12    73
 #define LSR12    74
 #define GETw1s   75
+#define PUTw1s   76
 #define GETw2m   89
 
 #define NAME      7
@@ -210,6 +211,18 @@ dumpstage()
     snext = stage;
 
     while(snext < end) {
+        /* Constant assignment to a stack-frame word:
+           POINT1s(offset), MOVE21, GETw1n(value), PUTwp1.
+           The new store does not leave the address in R3, so only
+           apply if the original R3 value is subsequently dead. */
+        if(snext + 10 <= end && snext[0] == POINT1s &&
+           snext[2] == MOVE21 && snext[4] == GETw1n &&
+           snext[6] == PUTwp1 && r3dead(snext + 8, end)) {
+            R_CCOUT(GETw1n, snext[5]);
+            R_CCOUT(PUTw1s, snext[1]);
+            snext = snext + 8;
+            continue;
+        }
         /* A local word load normally expands to:
            POINT1s(offset), MOVE21, GETw1p(0).
            Its old R3 value is the computed address. We may omit
