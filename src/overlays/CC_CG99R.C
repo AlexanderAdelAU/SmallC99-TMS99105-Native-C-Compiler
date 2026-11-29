@@ -112,6 +112,10 @@
 #define SUBwpn   99
 #define NRULES   31
 
+extern pstr();
+extern pdec();
+extern pnl();
+
 /*
 ** ==== Peephole rules (see qdump() in CC_CG99.C, which runs them) ====
 */
@@ -183,4 +187,52 @@ setrules()
     rule[20] = r20;  rule[21] = r21;  rule[22] = r22;  rule[23] = r23;
     rule[24] = r24;  rule[25] = r25;  rule[26] = r26;  rule[27] = r27;
     rule[28] = r28;  rule[29] = r29;  rule[30] = r30;
+}
+
+/*
+** Fused compare-and-branch.  A comparison p-code followed by NE10f
+** (jump when false: if, while, for, ?:, &&) or EQ10f (jump when true:
+** ||) would call a _cc helper for a 0/1 in R4, then test it.  Instead
+**     C   R3,R4          R3 = left, R4 = right
+**     J.. $+6            skip the branch when it is not taken
+**     B   @_label
+** The 0/1 is never made: every path after these jumps loads R4 again.
+** Signed <= and >= need two jumps (no JGE/JLE); the 9900's JLE, JH, JL
+** and JHE are the unsigned tests.  Returns NO for a non-comparison.
+*/
+fusecmp(op, iffalse, label) int op, iffalse, label;
+{
+    char *j;
+    j = 0;
+    if(iffalse) {                       /* skip the B when it is TRUE  */
+        if(op == EQ12)       j = "JEQ $+6";
+        else if(op == NE12)  j = "JNE $+6";
+        else if(op == LT12)  j = "JLT $+6";
+        else if(op == GT12)  j = "JGT $+6";
+        else if(op == LE12)  j = "JLT $+8\n\tJEQ $+6";
+        else if(op == GE12)  j = "JGT $+8\n\tJEQ $+6";
+        else if(op == LT12u) j = "JL $+6";
+        else if(op == GT12u) j = "JH $+6";
+        else if(op == LE12u) j = "JLE $+6";
+        else if(op == GE12u) j = "JHE $+6";
+    }
+    else {                              /* skip the B when it is FALSE */
+        if(op == EQ12)       j = "JNE $+6";
+        else if(op == NE12)  j = "JEQ $+6";
+        else if(op == LT12)  j = "JGT $+8\n\tJEQ $+6";
+        else if(op == GT12)  j = "JLT $+8\n\tJEQ $+6";
+        else if(op == LE12)  j = "JGT $+6";
+        else if(op == GE12)  j = "JLT $+6";
+        else if(op == LT12u) j = "JHE $+6";
+        else if(op == GT12u) j = "JLE $+6";
+        else if(op == LE12u) j = "JH $+6";
+        else if(op == GE12u) j = "JL $+6";
+    }
+    if(j == 0) return 0;
+    pstr("\tC R3,R4\n\t");
+    pstr(j);
+    pstr("\n\tB @_");
+    pdec(label);
+    pnl();
+    return 1;
 }
