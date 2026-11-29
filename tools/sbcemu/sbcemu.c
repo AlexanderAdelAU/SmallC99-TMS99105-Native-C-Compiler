@@ -32,6 +32,8 @@
  *   -s       print instruction count and speed to stderr after each run
  *   -t       trace every instruction to stderr (very slow)
  *   -b       trace BDOS calls to stderr
+ *   -u SEED  fill all 1MB with pseudo-random bytes first, as real RAM
+ *            holds garbage: catches reads of memory nobody initialised
  * Each command runs like a line typed at the shell prompt.  The exit
  * status is non-zero if any program faulted or ran out of instructions.
  */
@@ -119,6 +121,7 @@ static inline void FWW(u16 a, u16 v) { a &= 0xFFFE; mem[0][a] = v >> 8; mem[0][a
 
 static unsigned long long icount, ilimit = 20000ULL * 1000000ULL;
 static int trace, keepcr, stats, btrace;
+static unsigned fillseed;            /* -u: power-on garbage, not zeros */
 static int running, fault;
 static const char *hostdir = ".";
 
@@ -1368,11 +1371,21 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-s")) stats = 1;
         else if (!strcmp(argv[i], "-t")) trace = 1;
         else if (!strcmp(argv[i], "-b")) btrace = 1;
+        else if (!strcmp(argv[i], "-u") && i + 1 < argc) fillseed = (unsigned)strtoul(argv[++i], 0, 0) | 1;
         else { fprintf(stderr, "sbcemu: unknown option %s\n", argv[i]); return 2; }
     }
     if (i >= argc) {
-        fprintf(stderr, "usage: sbcemu [-d dir] [-m Minstr] [-r] [-s] [-t] [-b] \"COMMAND ARGS\" ...\n");
+        fprintf(stderr, "usage: sbcemu [-d dir] [-m Minstr] [-r] [-s] [-t] [-b] [-u seed] \"COMMAND ARGS\" ...\n");
         return 2;
+    }
+    if (fillseed) {
+        u32 x = fillseed;
+        int pg, k;
+        for (pg = 0; pg < 16; pg++)
+            for (k = 0; k < 65536; k++) {
+                x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                mem[pg][k] = (u8)x;
+            }
     }
     loadmeta();
     for (; i < argc; i++)
