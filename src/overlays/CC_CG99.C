@@ -15,7 +15,7 @@
 ** template strings moved, so the per-pcode hot path remains on the original page.
 */
 
-#define PCODEMAX 76
+#define PCODEMAX 77
 #define NAME     7
 #define YES      1
 #define NO       0
