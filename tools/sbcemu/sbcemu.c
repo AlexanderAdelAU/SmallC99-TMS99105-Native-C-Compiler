@@ -32,6 +32,10 @@
  *   -s       print instruction count and speed to stderr after each run
  *   -t       trace every instruction to stderr (very slow)
  *   -b       trace BDOS calls to stderr
+ *   -M IMG   4K image of the DISC_MONITOR ROM (>F000->FFFF): XOPs 0-9
+ *            (PSEL, PUSHREG/POPREG, CALL/RET, PUSH/POP) then run the
+ *            monitor's own handlers as real context switches; 10-15
+ *            (console) stay in C
  *   -k       BDOS calls preserve R0, R2-R8, R11, R12 (by default they
  *            are scribbled on, as the real BDOS is free to do)
  *   -u SEED  fill all 1MB with pseudo-random bytes first, as real RAM
@@ -101,7 +105,9 @@ static inline void FWW(u16 a, u16 v) { a &= 0xFFFE; mem[0][a] = v >> 8; mem[0][a
 static unsigned long long icount, ilimit = 20000ULL * 1000000ULL;
 static int trace, keepcr, stats, btrace;
 static unsigned fillseed;
-static int keepregs;                 /* -k: BDOS preserves registers */            /* -u: power-on garbage, not zeros */
+static int keepregs;
+static int realmon;                  /* -M: monitor image loaded, XOPs 0-9 run it */
+static u16 xoptab;                 /* -k: BDOS preserves registers */            /* -u: power-on garbage, not zeros */
 static int running, fault;
 static const char *hostdir = ".";
 
@@ -692,6 +698,21 @@ static void xop(int n, u16 a)
     u16 sp, p;
     int c;
 
+    if (realmon && n <= 9) {
+        /* the monitor's own handler: a genuine XOP context switch.  On
+           the 99105 XOP entry clears ST7-ST11, so the handler runs with
+           PSEL (ST >0080) off and sees page 0 throughout. */
+        u16 owp = WP, opc = PC, ost = ST;
+        WP = FRW((u16)(0x40 + 4 * n));
+        PC = FRW((u16)(0x42 + 4 * n));
+        setst((u16)((ost & ~0x01F0) | 0x0200));
+        SETREG(11, a);
+        SETREG(13, owp);
+        SETREG(14, opc);
+        SETREG(15, ost);
+        return;
+    }
+
     switch (n) {
     case 0: setst(ST & 0xFE7F); break;          /* PSEL_DIS */
     case 1: setst(ST | PSELBIT); break;         /* PSEL_EN  */
@@ -1172,6 +1193,10 @@ static void common_init(void)
     FWW(BUFF_PTR, COMM_BUF);
     FWW(FCB_PTR, COMM_FCB);
     dma = COMM_BUF;
+    if (realmon) {
+        int k;
+        for (k = 0; k < 64; k++) FWB((u16)(0x40 + k), FRB((u16)(xoptab + k)));
+    }
 }
 
 static u8 *slurp(const char *path, long *len)
@@ -1343,7 +1368,7 @@ static int run_command(const char *line)
                 if (at != 0xE000) setst(ST | PSELBIT);   /* BGATE ends PSEL_EN */
                 continue;
             }
-            if (at >= 0xE000) { die("program entered the BDOS/monitor", at); break; }
+            if (at >= 0xE000 && !(realmon && at >= 0xF000)) { die("program entered the BDOS/monitor", at); break; }
         }
         if (trace) tracestep();
         execute(fetch());
@@ -1371,11 +1396,29 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-t")) trace = 1;
         else if (!strcmp(argv[i], "-b")) btrace = 1;
         else if (!strcmp(argv[i], "-k")) keepregs = 1;
+        else if (!strcmp(argv[i], "-M") && i + 1 < argc) {
+            FILE *mf = fopen(argv[++i], "rb");
+            int k, t;
+            if (!mf || fread(mem[0] + 0xF000, 1, 0x1000, mf) != 0x1000) {
+                fprintf(stderr, "sbcemu: cannot read monitor image %s\n", argv[i]);
+                return 2;
+            }
+            fclose(mf);
+            /* find XOPTAB: sixteen (WP, PC) pairs, WP = >0130 + 16*n */
+            for (t = 0xF000; t < 0xFFC0; t += 2) {
+                for (k = 0; k < 16; k++)
+                    if (FRW((u16)(t + 4 * k)) != 0x0130 + 16 * k || FRW((u16)(t + 4 * k + 2)) < 0xF000) break;
+                if (k == 16) break;
+            }
+            if (t >= 0xFFC0) { fprintf(stderr, "sbcemu: no XOP table in %s\n", argv[i]); return 2; }
+            xoptab = (u16)t;
+            realmon = 1;
+        }
         else if (!strcmp(argv[i], "-u") && i + 1 < argc) fillseed = (unsigned)strtoul(argv[++i], 0, 0) | 1;
         else { fprintf(stderr, "sbcemu: unknown option %s\n", argv[i]); return 2; }
     }
     if (i >= argc) {
-        fprintf(stderr, "usage: sbcemu [-d dir] [-m Minstr] [-r] [-s] [-t] [-b] [-k] [-u seed] \"COMMAND ARGS\" ...\n");
+        fprintf(stderr, "usage: sbcemu [-d dir] [-m Minstr] [-r] [-s] [-t] [-b] [-k] [-M monitor.img] [-u seed] \"COMMAND ARGS\" ...\n");
         return 2;
     }
     if (fillseed) {
