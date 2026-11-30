@@ -121,8 +121,31 @@ static void dumpregs(FILE *f)
         fprintf(f, "R%-2d=%04X%s", i, REG(i), (i % 8 == 7) ? "\n" : "  ");
 }
 
+/* Level-2 interrupt (the 99105's MID trap for an illegal opcode):
+   context switch through the vector at >0008, as the board does, so a
+   program's own INT2 handler (SMALLC99's crash dump) runs here too.
+   Returns 0 when no handler is installed. */
+static int int2(u16 at)
+{
+    u16 nwp = FRW(0x0008), npc = FRW(0x000A), owp = WP, opc = PC, ost = ST;
+    static int depth;
+    (void)at;
+    if (nwp == 0 || npc == 0 || depth++ > 0) return 0;   /* one: the handler then leaves for the monitor */
+    WP = nwp;
+    PC = npc;
+    setst((u16)((ost & ~0x01FF) | 0x0001));     /* mask 1, ST7-ST11 clear */
+    SETREG(13, owp);
+    SETREG(14, opc);
+    SETREG(15, ost);
+    return 1;
+}
+
 static void die(const char *why, u16 at)
 {
+    if ((!strcmp(why, "illegal opcode") || !strcmp(why, "unsupported opcode")) && int2(at)) {
+        fprintf(stderr, "\nsbcemu: %s at >%04X: taking INT2\n", why, at);
+        return;
+    }
     fflush(stdout);
     fprintf(stderr, "\nsbcemu: %s at >%04X after %llu instructions\n", why, at, icount);
     dumpregs(stderr);
