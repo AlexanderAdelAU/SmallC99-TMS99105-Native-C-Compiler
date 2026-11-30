@@ -79,33 +79,10 @@ static inline void setst(u16 v)
     if (chg) remap();
 }
 
-/* The mapper also decodes a MEMORY write to >80C0->80DF (A11-A14 pick
-   the segment), so such a store reprograms a map register as well as
-   landing in RAM (CC_CG99.C on the peephole branch: code[] growing into
-   that window remapped the resident compiler).  The page is taken from
-   the byte on the high half of the data bus; that detail is a guess. */
-static void mapwrite(u16 a, u8 v)
-{
-    mapreg[(a >> 1) & 15] = v & 15;
-    remap();
-}
-
 static inline u8  RB(u16 a) { return segp[a >> 12][a]; }
-static inline void WB(u16 a, u8 v)
-{
-    segp[a >> 12][a] = v;
-    if ((a & 0xFFE0) == 0x80C0) mapwrite(a, v);
-}
+static inline void WB(u16 a, u8 v) { segp[a >> 12][a] = v; }
 static inline u16 RW(u16 a) { u8 *p; a &= 0xFFFE; p = segp[a >> 12]; return (u16)(p[a] << 8 | p[a + 1]); }
-static inline void WW(u16 a, u16 v)
-{
-    u8 *p;
-    a &= 0xFFFE;
-    p = segp[a >> 12];
-    p[a] = v >> 8;
-    p[a + 1] = (u8)v;
-    if ((a & 0xFFE0) == 0x80C0) mapwrite(a, (u8)(v >> 8));
-}
+static inline void WW(u16 a, u16 v) { u8 *p; a &= 0xFFFE; p = segp[a >> 12]; p[a] = v >> 8; p[a + 1] = (u8)v; }
 
 /* Page-0 ("PSEL off") accessors: the monitor's XOP handlers, the BDOS
    and the shell all touch memory with mapping disabled.               */
