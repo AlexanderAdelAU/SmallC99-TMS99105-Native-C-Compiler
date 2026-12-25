@@ -40,6 +40,14 @@
  *            are scribbled on, as the real BDOS is free to do)
  *   -u SEED  fill all 1MB with pseudo-random bytes first, as real RAM
  *            holds garbage: catches reads of memory nobody initialised
+ *   -x FILE  emulate the 9902 UART at CRU >0080 and a host XMODEM sender
+ *            that sends FILE in 128-byte blocks (-X FILE: 1K blocks), for
+ *            testing XMODEM.COM's receive timing.  With -x/-X:
+ *     -C US    microseconds per instruction (default 1.5)
+ *     -S MS    sender starts after MS milliseconds (default 2000)
+ *     -T MS    sender turnaround (default 2)
+ *     -K       checksum-only sender (ignores 'C')
+ *     -E N     corrupt block N once (tests NAK and resend)
  * Each command runs like a line typed at the shell prompt.  The exit
  * status is non-zero if any program faulted or ran out of instructions.
  */
@@ -289,8 +297,12 @@ static inline u16 ea(int T, int R, int size)
 
 #define CRU_MAP 0x4060          /* >80C0 / 2 */
 
+static void uart_ldcr(u16, unsigned, int);
+static unsigned uart_stcr(u16, int);
+static int uart_on;
 static void ldcr(u16 base, unsigned v, int n)
 {
+    if (uart_on && base >= 0x40 && base < 0x60) { uart_ldcr(base, v, n); return; }
     if (base >= CRU_MAP && base < CRU_MAP + 16) {
         mapreg[base - CRU_MAP] = (u8)(v & 15);
         remap();
@@ -300,9 +312,186 @@ static void ldcr(u16 base, unsigned v, int n)
 
 static unsigned stcr(u16 base, int n)
 {
-    (void)n;
+    if (uart_on && base >= 0x40 && base < 0x60) return uart_stcr(base, n);
     if (base >= CRU_MAP && base < CRU_MAP + 16) return mapreg[base - CRU_MAP];
     return 0;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* TMS9902 at CRU >0080 (bit base >40) and a host XMODEM sender        */
+/* ------------------------------------------------------------------ */
+/* Only with -x/-X.  Time is modelled as icount * -C microseconds per
+   instruction (plus a fixed cost per BDOS disk call), the line runs at
+   57600 baud with 11-bit frames (8N2, as the monitor sets it), and the
+   receive side has the 9902's single buffer: a character that completes
+   while RBRL is still set overwrites it (an overrun).  The sender acts
+   like a PC terminal: it waits for 'C' (CRC) or NAK (checksum), sends
+   128- or 1024-byte blocks back to back, resends on NAK or after 10 s
+   of silence, and sends EOT at the end.                                */
+
+#define U_BASE   0x40
+static double t_ins = 1.5;          /* -C: microseconds per instruction */
+static double t_off;                /* BDOS disk time added */
+static double t_bdos = 15000.0;     /* per BDOS disk call */
+#define CHAR_US (11.0 * 1000000.0 / 57600.0)
+
+static u8 u_rbr; static int u_rbrl;
+static int u_xbr = -1;              /* character waiting in XBR, or -1 */
+static int u_xsr = -1;              /* character being shifted out */
+static double u_xsr_done;           /* when it leaves the XSR */
+static int u_flags[32];             /* output bits written by SBO/SBZ */
+
+/* bytes on their way to the SBC */
+#define UQ 4096
+static u8 uq_b[UQ]; static double uq_t[UQ]; static int uq_h, uq_n;
+
+/* the sender */
+static u8 *xs_data; static long xs_len;
+static int xs_1k, xs_crc, xs_state, xs_blk, xs_nblk, xs_retry;
+static double xs_turn = 2000.0;       /* -T: sender turnaround */
+static double xs_start = 2000000.0; /* -S: the user starts the send after this */
+static double xs_busy_until, xs_wait_since;
+static long xs_sent, xs_resent, xs_overrun, xs_naks, xs_cs, xs_bytesin;
+static int xs_corrupt = -1;         /* -E: corrupt block n once */
+static int xs_nocrc;                /* -K: a checksum-only sender, deaf to 'C' */
+enum { XS_IDLE, XS_RESP, XS_EOT, XS_DONE, XS_ABORT };
+
+static double now_us(void) { return (double)icount * t_ins + t_off; }
+
+static void uq_put(u8 b, double t)
+{
+    if (uq_n < UQ) { int i = (uq_h + uq_n) % UQ; uq_b[i] = b; uq_t[i] = t; uq_n++; }
+}
+
+static unsigned crc16(const u8 *p, int n)
+{
+    unsigned c = 0; int k;
+    while (n--) { c ^= (unsigned)*p++ << 8; for (k = 0; k < 8; k++) c = (c & 0x8000) ? (c << 1) ^ 0x1021 : c << 1; }
+    return c & 0xFFFF;
+}
+
+static void xs_send_block(double t)
+{
+    int size = xs_1k ? 1024 : 128, i;
+    u8 blk[1024];
+    long off = (long)(xs_blk - 1) * size;
+    double ct = t;
+    for (i = 0; i < size; i++) blk[i] = off + i < xs_len ? xs_data[off + i] : 0x1A;
+    uq_put(xs_1k ? 0x02 : 0x01, ct += CHAR_US);
+    uq_put((u8)xs_blk, ct += CHAR_US);
+    uq_put((u8)~xs_blk, ct += CHAR_US);
+    if (xs_corrupt == xs_blk) { blk[size / 2] ^= 0x55; xs_corrupt = -1; }
+    for (i = 0; i < size; i++) uq_put(blk[i], ct += CHAR_US);
+    if (xs_crc) {
+        unsigned c;
+        for (i = 0; i < size; i++) blk[i] = off + i < xs_len ? xs_data[off + i] : 0x1A;
+        c = crc16(blk, size);
+        uq_put((u8)(c >> 8), ct += CHAR_US);
+        uq_put((u8)c, ct += CHAR_US);
+    } else {
+        unsigned c = 0;
+        for (i = 0; i < size; i++) c += off + i < xs_len ? xs_data[off + i] : 0x1A;
+        uq_put((u8)c, ct += CHAR_US);
+    }
+    xs_busy_until = ct;
+    xs_wait_since = ct;
+    xs_state = XS_RESP;
+}
+
+static void xs_rx(u8 b, double t)          /* a byte from the SBC */
+{
+    double go = (t > xs_busy_until ? t : xs_busy_until)  + xs_turn;
+    xs_bytesin++;
+    switch (xs_state) {
+    case XS_IDLE:
+        if (t < xs_start) return;
+        if ((b == 'C' && !xs_nocrc) || b == 0x15) {
+            xs_crc = b == 'C';
+            xs_blk = 1;
+            xs_send_block(go);
+            xs_sent++;
+        }
+        return;
+    case XS_RESP:
+        if (b == 0x06) {
+            if (++xs_blk > xs_nblk) { uq_put(0x04, go + CHAR_US); xs_busy_until = go + CHAR_US; xs_wait_since = xs_busy_until; xs_state = XS_EOT; return; }
+            xs_retry = 0;
+            xs_send_block(go);
+            xs_sent++;
+        } else if (b == 0x15 || b == 'C') {
+            if (b == 0x15) xs_naks++; else xs_cs++;
+            if (++xs_retry > 10) { xs_state = XS_ABORT; return; }
+            xs_send_block(go);
+            xs_resent++;
+        } else if (b == 0x18) xs_state = XS_ABORT;
+        return;
+    case XS_EOT:
+        if (b == 0x06) xs_state = XS_DONE;
+        else if (b == 0x15) { uq_put(0x04, go + CHAR_US); xs_busy_until = go + CHAR_US; xs_wait_since = xs_busy_until; }
+        return;
+    default:
+        return;
+    }
+}
+
+static void uart_update(void)
+{
+    double t = now_us();
+    /* transmitter */
+    while (u_xsr >= 0 && t >= u_xsr_done) {
+        xs_rx((u8)u_xsr, u_xsr_done);
+        if (u_xbr >= 0) { u_xsr = u_xbr; u_xbr = -1; u_xsr_done += CHAR_US; }
+        else u_xsr = -1;
+    }
+    /* receiver */
+    while (uq_n && uq_t[uq_h] <= t) {
+        if (u_rbrl) xs_overrun++;
+        u_rbr = uq_b[uq_h]; u_rbrl = 1;
+        uq_h = (uq_h + 1) % UQ; uq_n--;
+    }
+    /* the sender's own timeout: 10 s without an answer */
+    if ((xs_state == XS_RESP || xs_state == XS_EOT) && !uq_n && t > xs_wait_since + 10000000.0) {
+        if (++xs_retry > 10) { xs_state = XS_ABORT; return; }
+        if (xs_state == XS_RESP) { xs_send_block(t); xs_resent++; }
+        else { uq_put(0x04, t + CHAR_US); xs_wait_since = t + CHAR_US; }
+    }
+}
+
+static void uart_ldcr(u16 base, unsigned v, int n)
+{
+    uart_update();
+    if (base == U_BASE && n == 8 && !u_flags[11] && !u_flags[12] && !u_flags[13] && !u_flags[14]) {
+        if (u_xsr < 0) { u_xsr = (int)(v & 0xFF); u_xsr_done = now_us() + CHAR_US; }
+        else u_xbr = (int)(v & 0xFF);          /* (a second while XBR is full overwrites) */
+    }
+}
+
+static unsigned uart_stcr(u16 base, int n)
+{
+    int bit = base - U_BASE;
+    uart_update();
+    if (bit == 0 && n == 8) return u_rbr;
+    if (n == 1) {
+        switch (bit) {
+        case 21: return u_rbrl;
+        case 22: return u_xbr < 0;
+        case 23: return u_xsr < 0;
+        case 15: return 1;                     /* RIN idles at mark */
+        default: return 0;
+        }
+    }
+    return 0;
+}
+
+static void uart_bit(u16 bitaddr, int v)
+{
+    int bit = bitaddr - U_BASE;
+    uart_update();
+    if (bit < 0 || bit > 31) return;
+    u_flags[bit] = v;
+    if (bit == 18) u_rbrl = 0;                 /* writing RIENB clears RBRL */
+    if (bit == 31 && v) { u_rbrl = 0; u_xbr = -1; u_xsr = -1; }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1168,7 +1357,7 @@ static void execute(u16 op)
                 ST &= ~EQB;
                 if (stcr(bitaddr, 1) & 1) ST |= EQB;
             }
-            /* SBO / SBZ: no CRU devices are modelled */
+            else if (uart_on) uart_bit(bitaddr, c == 0xD);   /* SBO / SBZ */
         }
         return;
     }
@@ -1366,6 +1555,7 @@ static int run_command(const char *line)
                 char bn[12] = "";
                 if (btrace && fn >= 15 && fn != 26 && arg < 0xFFF0) fcbname(arg, bn);
                 r = bdos(fn, arg);
+                if (uart_on && fn >= 15 && fn <= 22) t_off += t_bdos;   /* the disk takes time */
                 if (btrace && fn > 2)
                     fprintf(stderr, "BDOS %2u %04X %-11s CRN=%u RELR=%u FSZ=%u -> %04X\n", fn, arg, bn,
                             FRW((u16)(arg + F_CRN)), FRW((u16)(arg + F_RELR)), FRW((u16)(arg + F_FSZ)), r);
@@ -1437,11 +1627,29 @@ int main(int argc, char **argv)
             xoptab = (u16)t;
             realmon = 1;
         }
+        else if ((!strcmp(argv[i], "-x") || !strcmp(argv[i], "-X")) && i + 1 < argc) {
+            FILE *xf = fopen(argv[i + 1], "rb");
+            if (!xf) { fprintf(stderr, "sbcemu: cannot read %s\n", argv[i + 1]); return 2; }
+            fseek(xf, 0, SEEK_END); xs_len = ftell(xf); fseek(xf, 0, SEEK_SET);
+            xs_data = malloc(xs_len ? xs_len : 1);
+            if (fread(xs_data, 1, xs_len, xf) != (size_t)xs_len) { fclose(xf); return 2; }
+            fclose(xf);
+            xs_1k = argv[i][1] == 'X';
+            xs_nblk = (int)((xs_len + (xs_1k ? 1023 : 127)) / (xs_1k ? 1024 : 128));
+            if (!xs_nblk) xs_nblk = 1;
+            uart_on = 1;
+            i++;
+        }
+        else if (!strcmp(argv[i], "-C") && i + 1 < argc) t_ins = atof(argv[++i]);
+        else if (!strcmp(argv[i], "-S") && i + 1 < argc) xs_start = atof(argv[++i]) * 1000.0;
+        else if (!strcmp(argv[i], "-K")) xs_nocrc = 1;
+        else if (!strcmp(argv[i], "-T") && i + 1 < argc) xs_turn = atof(argv[++i]) * 1000.0;
+        else if (!strcmp(argv[i], "-E") && i + 1 < argc) xs_corrupt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-u") && i + 1 < argc) fillseed = (unsigned)strtoul(argv[++i], 0, 0) | 1;
         else { fprintf(stderr, "sbcemu: unknown option %s\n", argv[i]); return 2; }
     }
     if (i >= argc) {
-        fprintf(stderr, "usage: sbcemu [-d dir] [-m Minstr] [-r] [-s] [-t] [-b] [-k] [-M monitor.img] [-u seed] \"COMMAND ARGS\" ...\n");
+        fprintf(stderr, "usage: sbcemu [-d dir] [-m Minstr] [-r] [-s] [-t] [-b] [-k] [-M monitor.img] [-u seed] [-x|-X file [-C us] [-S ms] [-T ms] [-K] [-E blk]] \"COMMAND ARGS\" ...\n");
         return 2;
     }
     if (fillseed) {
@@ -1457,5 +1665,10 @@ int main(int argc, char **argv)
     for (; i < argc; i++)
         if (run_command(argv[i])) { rc = 1; break; }
     savemeta();
+    if (uart_on) {
+        static const char *st[] = { "never started", "stopped waiting for an answer", "stopped after EOT", "done", "aborted" };
+        fprintf(stderr, "xmodem sender: %s; %ld blocks of %d, %d sent, %ld resent (%ld NAK, %ld C), %ld overruns, %.2f s\n",
+                st[xs_state], (long)xs_nblk, xs_1k ? 1024 : 128, (int)xs_sent, xs_resent, xs_naks, xs_cs, xs_overrun, now_us() / 1e6);
+    }
     return rc;
 }
