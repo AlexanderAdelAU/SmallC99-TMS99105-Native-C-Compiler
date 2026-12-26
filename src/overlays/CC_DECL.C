@@ -59,6 +59,8 @@
 	   ssname[NAMESIZE];
 
 	extern int
+	  fnpend,
+	  ch,
 	  argstk,
 	  argtop,
 	  csp,
@@ -88,37 +90,85 @@
 
 	/*
 	** Test for global declarations.
+	** Returns 0 if no type keyword, 1 for a declaration, 2 when a typed
+	** function definition follows ("int f(..) {"): parse() then calls
+	** R_DOFN, which takes the name already in ssname (fnpend).
+	** "void" and "enum" are accepted as types here (enum constants are
+	** defined by R_ENUM; enum objects are int).
 	*/
 	dodeclare(class) int class; {
-	  if     (amatch("char",     4)) declglb(CHR,  class);
+	  int t;
+	  if     (amatch("char",     4)) t = CHR;
 	  else if(amatch("unsigned", 8)) {
-	    if   (amatch("char",     4)) declglb(UCHR, class);
+	    if   (amatch("char",     4)) t = UCHR;
 	    else {
 	      amatch("int", 3);
-	      declglb(UINT, class);
+	      t = UINT;
 	      }
 	    }
-	  else if(amatch("struct", 6))
-	    declglb(R_STRUCT(0, 1), class);
-	  else if(amatch("union", 5))
-	    declglb(R_STRUCT(1, 1), class);
-	  else if(amatch("int", 3) || class == EXTERNAL)
-	    declglb(INT, class);
+	  else if(amatch("struct", 6)) t = R_STRUCT(0, 1);
+	  else if(amatch("union", 5))  t = R_STRUCT(1, 1);
+	  else if(amatch("enum", 4)) {
+	    R_ENUM();
+	    t = INT;
+	    }
+	  else if(amatch("void", 4) || amatch("int", 3) || class == EXTERNAL)
+	    t = INT;
 	  else
 	    return 0;
 
+	  if(declglb(t, class)) return 2;
 	  ns();
 	  return 1;
 	  }
 
 	/*
-	** Declare a global/static object.
+	** lptr is at the '(' after a function name.  A definition if the
+	** matching ')' is followed by '{', a K&R parameter type or the end
+	** of the line; a declaration (prototype) if by ';' or ','.
+	*/
+	isdefn() {
+	  char *p;
+	  int n;
+	  p = lptr;
+	  n = 0;
+	  while(*p) {
+	    if(*p == '(') ++n;
+	    else if(*p == ')' && --n == 0) break;
+	    ++p;
+	    }
+	  if(*p == 0) return 1;
+	  ++p;
+	  while(*p == ' ' || *p == 9) ++p;
+	  return (*p != ';' && *p != ',');
+	  }
+
+	/*
+	** Skip a prototype's parameter list: "(int a, char *b)".
+	*/
+	skipparm() {
+	  int n;
+	  n = 0;
+	  while(ch) {
+	    if(ch == '(') ++n;
+	    else if(ch == ')' && --n == 0) {
+	      gch();
+	      return;
+	      }
+	    gch();
+	    }
+	  }
+
+	/*
+	** Declare a global/static object.  Returns 1 when the declarator is
+	** the header of a function definition (name in ssname, lptr at '(').
 	*/
 	declglb(type, class) int type, class; {
 	  int id, dim, t;
+	  char *ptr;
 
 	  while(1) {
-	    if(endst()) return;
+	    if(endst()) return 0;
 	    t = type;                 /* per declarator: char *a, b; */
 
 	    if(match("*")) {
@@ -132,14 +182,31 @@
 	      }
 
 	    if(symname(ssname) == 0) illname();
+
+	    blanks();
+	    if(ch == '(') {           /* a function: T f(..), T *f(..) */
+	      if(ptr = findglb(ssname))
+	        if(ptr[IDENT] != FUNCTION) multidef(ssname);
+	      ptr = addsym(ssname, FUNCTION, INT, 0, 0, &glbptr,
+	                   class == EXTERNAL ? EXTERNAL : AUTOEXT);
+	      if(ptr && ptr[IDENT] == FUNCTION && id == POINTER) {
+	        ptr[TYPE] = t;        /* returns a pointer to t: SIZE 1 */
+	        putint(1, ptr + SIZE, 2);
+	        }
+	      if(isdefn()) {          /* R_DOFN makes it STATIC (defined) */
+	        fnpend = 1;
+	        return 1;
+	        }
+	      skipparm();             /* prototype: only name and type kept */
+	      if(class == EXTERNAL && ptr && ptr[CLASS] == EXTERNAL)
+	        external(ssname, 0, FUNCTION);
+	      if(match(",") == 0) return 0;
+	      continue;
+	      }
 	    if(findglb(ssname)) multidef(ssname);
 
 	    if(id == VARIABLE) {
-	      if(match("(")) {
-	        id = FUNCTION;
-	        need(")");
-	        }
-	      else if(match("[")) {
+	      if(match("[")) {
 	        id  = ARRAY;
 	        dim = needsub();
 	        t   = R_STRUCT(2, t);   /* further [..]: rows (CC_STRD) */
@@ -155,8 +222,6 @@
 
 	    if(class == EXTERNAL)
 	      external(ssname, elsize(t), id);
-	    else if(id == FUNCTION)
-	      ;
 	    else if((t & 0xC2) == STRUCTBIT && id != POINTER)
 	      dstrobj(id, dim * elsize(t));
 	    else if(t & STRUCTBIT)
@@ -170,7 +235,7 @@
 	      addsym(ssname, id, t, dim * elsize(t),
 	             0, &glbptr, class);
 
-	    if(match(",") == 0) return;
+	    if(match(",") == 0) return 0;
 	    }
 	  }
 

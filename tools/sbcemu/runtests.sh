@@ -12,7 +12,7 @@
 #
 # Compiles every program in tests/ and src/fixtures/ (names cut to 8.3,
 # as on the SBC), checks the planted errors in ERRTEST, then assembles,
-# links and runs LANGTEST, STRUCTTEST, PTRTEST and ARRTEST (and CMPTEST
+# links and runs LANGTEST, STRUCTTEST, PTRTEST and ARRTEST (and CMPTEST, DECLTEST
 # where the branch has it) and checks their pass lines.  Exit status 0 only if everything passed.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -80,6 +80,7 @@ done
 echo "== assemble, link and run"
 progs="LANGTEST STRUCTTE PTRTEST ARRTEST"
 [ -e "$work/CMPTEST.C" ] && progs="$progs CMPTEST"
+[ -e "$work/DECLTEST.C" ] && progs="$progs DECLTEST"
 for t in $progs; do
   run "R99 $t" >/dev/null 2>&1 && run "LINK99 $t.R99 CLIB99.LIB IOLIB99.LIB" >/dev/null 2>&1 \
     && out=$(run "$t" 2>&1) || { echo "FAIL $t: build or run fault"; fail=1; continue; }

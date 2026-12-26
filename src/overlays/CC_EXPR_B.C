@@ -207,7 +207,7 @@ test(label, parens)  int label, parens;  {
   }
 
 level14(is)  int *is; {
-  int k, const, val, el;
+  int k, cnst, val, el;
   char *ptr, *before, *start;
   k = primary(is);
   ptr = is[ST];
@@ -248,7 +248,11 @@ level14(is)  int *is; {
           if(k && !is[CV]) fetch(is);
           callfunc(0);
           }
-        else callfunc(ptr);
+        else {
+          callfunc(ptr);
+          if(getint(ptr+SIZE, 2))   /* T *f(): the result points at T */
+            is[TA] = ptr[TYPE];
+          }
         k = is[ST] = is[TC] = is[CV] = 0;
         }
       else if(match(".")) {         /* s.member  (CC_EXPR_A) */

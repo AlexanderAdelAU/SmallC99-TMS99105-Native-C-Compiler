@@ -68,6 +68,7 @@
 	   ssname[NAMESIZE];
 
 	extern int
+	  fnpend,
 	  argstk,
 	  argtop,
 	  csp,
@@ -81,10 +82,74 @@
 	  monitor;
 
 	/*
-	** Begin a function definition.
+	** A parameter type for an ANSI list, or 0 if the next word is not
+	** a type (K&R names follow).  "void *" is taken as "char *";
+	** enum parameters are int.
+	*/
+	ptype() {
+	  char tag[NAMESIZE];
+	  if(amatch("char", 4))     return CHR;
+	  if(amatch("int", 3))      return INT;
+	  if(amatch("void", 4))     return CHR;
+	  if(amatch("unsigned", 8)) {
+	    if(amatch("char", 4))   return UCHR;
+	    amatch("int", 3);
+	    return UINT;
+	    }
+	  if(amatch("struct", 6))   return R_STRUCT(0, 1);
+	  if(amatch("union", 5))    return R_STRUCT(1, 1);
+	  if(amatch("enum", 4)) {
+	    symname(tag);
+	    return INT;
+	    }
+	  return 0;
+	  }
+
+	/*
+	** ANSI parameter list, after its first type: "int a, char *b)".
+	** Parameters go into the local table in order; once all are in,
+	** their offsets are turned round exactly as doargs() does for K&R.
+	*/
+	ansiargs(t) int t; {
+	  int id, sz;
+	  char *ptr;
+	  while(1) {
+	    if(t == 0) {
+	      error("missing parameter type");
+	      t = INT;
+	      }
+	    if(decl(&t, POINTER, &id, &sz)) {
+	      if(id == POINTER) t = R_STRUCT(2, t);
+	      if((t & 0xC2) == 2 && id == VARIABLE)
+	        error("pass structs by pointer");
+	      if(findloc(ssname))
+	        multidef(ssname);
+	      else {
+	        addsym(ssname, id, t, sz, argstk, &locptr, AUTOMATIC);
+	        argstk += BPW;
+	        }
+	      }
+	    if(match(",") == 0) break;
+	    t = ptype();
+	    }
+	  need(")");
+	  argtop = argstk + BPW;
+	  ptr = STARTLOC;
+	  while(ptr < locptr) {
+	    putint(argtop - getint(ptr + OFFSET, 2), ptr + OFFSET, 2);
+	    ptr = nextsym(ptr);
+	    }
+	  argstk = 0;                 /* types are known: no K&R list */
+	  }
+
+	/*
+	** Begin a function definition: K&R "f(a, b) int a; char *b; {" or
+	** ANSI "int f(int a, char *b) {".  A return type, if any, was read
+	** by R_DODECL, which left the name in ssname (fnpend).
 	*/
 	dofunction() {
 	  char *ptr;
+	  int t;
 
 	  nogo   =
 	  noloc  =
@@ -100,7 +165,9 @@
 	  if(monitor)
 	    lout(line, 2);
 
-	  if(symname(ssname) == 0) {
+	  if(fnpend)
+	    fnpend = 0;
+	  else if(symname(ssname) == 0) {
 	    error("illegal function or declaration");
 	    errflag = 0;
 	    kill();
@@ -123,6 +190,15 @@
 	  if(match("(") == 0)
 	    error("no open paren");
 
+	  if(amatch("void", 4)) {
+	    if(match(")"))
+	      argtop = BPW;                     /* f(void) */
+	    else
+	      ansiargs(CHR);                    /* f(void *p, ..) */
+	    }
+	  else if(t = ptype())
+	    ansiargs(t);
+	  else {
 	  while(match(")") == 0) {
 	    if(symname(ssname)) {
 	      if(findloc(ssname))
@@ -146,10 +222,11 @@
 	    if(endst()) break;
 	    }
 
-	  csp    = 0;
 	  argtop = argstk + BPW;
+	  }
 
-	  while(argstk) {
+	  csp = 0;
+	  while(argstk) {                       /* K&R parameter types */
 	    if(amatch("char", 4)) {
 	      doargs(CHR);
 	      ns();
@@ -173,6 +250,11 @@
 	      }
 	    else if(amatch("union", 5)) {
 	      doargs(R_STRUCT(1, 1));
+	      ns();
+	      }
+	    else if(amatch("enum", 4)) {
+	      symname(ssname);          /* tag (ignored); enum args are int */
+	      doargs(INT);
 	      ns();
 	      }
 	    else {
