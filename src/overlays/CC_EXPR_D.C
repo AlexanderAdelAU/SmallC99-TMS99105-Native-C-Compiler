@@ -167,7 +167,9 @@ primary(is)  int *is; {
     }
   putint(0, is, 7 << LBPW);         /* clear "is" array */
   if(symname(sname)) {              /* is legal symbol */
-    if(ptr = findloc(sname)) {      /* is local */
+    if((ptr = findloc(sname)) && ptr[CLASS] == STATIC)
+      ptr = getint(ptr+OFFSET, 2);  /* static local: its _S<n> global */
+    else if(ptr) {                  /* is local */
       if(ptr[IDENT] == LABEL) {
         experr();
         return 0;
@@ -191,7 +193,7 @@ primary(is)  int *is; {
         }
       return 1;
       }
-    if(ptr = findglb(sname)) {      /* is global */
+    if(ptr || (ptr = findglb(sname))) {   /* is global */
       is[ST] = ptr;
       if(ptr[IDENT] != FUNCTION) {
         if(ptr[IDENT] == ARRAY) {
@@ -242,18 +244,18 @@ skim(opstr, tcode, dropval, endval, level, is)
   }
 
 callfunc(ptr)  char *ptr; {      /* symbol table entry or 0 */
-  int nargs, const, val;
+  int nargs, cnst, val;
   nargs = 0;
   blanks();                      /* already saw open paren */
   while(streq(lptr, ")") == 0) {
     if(endst()) break;
     if(ptr) {
-      expression(&const, &val);
+      expression(&cnst, &val);
       gen(PUSH1, 0);
       }
     else {
       gen(PUSH1, 0);
-      expression(&const, &val);
+      expression(&cnst, &val);
       gen(SWAP1s, 0);            /* don't push addr */
       }
     nargs = nargs + BPW;         /* count args*BPW */

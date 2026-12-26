@@ -122,6 +122,8 @@ int declared = -1;
 int ncmp;
 int swactive;
 int stmtovlinit;       /* 0 until OVL_STMT page-2 state is initialised */
+int fnpend;            /* a typed function header was parsed by DECL:
+                          ssname holds its name, lptr is at its '(' */
 
 /*
 ** ==== M33: preprocessor state ====

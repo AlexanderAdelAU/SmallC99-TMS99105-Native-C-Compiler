@@ -24,7 +24,7 @@ CC_EXPR_B    5    EXPR     R_TEST=test
 CC_EXPR_C    7    EXPR     -
 CC_EXPR_D    8    EXPR     -
 CC_STMT      3    STMT     R_STMT=statement
-CC_STMT_R   14    STMT     -
+CC_STMT_R   14    STMT     R_ENUM=doenum
 CC_DECL      2    DECL     R_DODECL=dodeclare:tail
 CC_PREP      9    PREP     R_PREP=preprocess R_DEFINE=dodefine R_INCLUDE=doinclude R_DOASM=doasm
 CC_MACS     10    PREP     -

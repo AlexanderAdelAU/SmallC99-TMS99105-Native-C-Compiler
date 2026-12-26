@@ -233,13 +233,13 @@ member(is, k, arrow) int is[], k, arrow; {
 
 
 constexpr(val) int *val; {
-  int const;
+  int cnst;
   int *before, *start;
   setstage(&before, &start);
-  expression(&const, val);
+  expression(&cnst, val);
   clearstage(before, 0);     /* scratch generated code */
-  if(const == 0) error("must be constant expression");
-  return const;
+  if(cnst == 0) error("must be constant expression");
+  return cnst;
   }
 
 expression(con, val) int *con, *val;  {

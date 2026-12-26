@@ -189,6 +189,15 @@ statement()
         declloc(R_STRUCT(1, 1));
         ns();
     }
+    else if(amatch("enum", 4)) {        /* CC_STMT_R */
+        doenum();
+        declloc(INT);
+        ns();
+    }
+    else if(amatch("static", 6)) {      /* CC_STMT_R */
+        dostatic();
+        ns();
+    }
     else {
         if(declared >= 0) {
             if(ncmp > 1)
