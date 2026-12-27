@@ -1,14 +1,16 @@
 # SBC_SMALLC99 — a native C compiler for the TMS99105 SBC
 
 ![CPU](https://img.shields.io/badge/CPU-TMS99105-blue)
-![Language](https://img.shields.io/badge/Language-Small--C%20%2B%20structs-green)
+![Language](https://img.shields.io/badge/Language-Small--C%20%2B%20structs%2C%20ANSI%2C%20macros-green)
 ![Memory](https://img.shields.io/badge/Memory-64K%20paged%20to%201MB-orange)
-![Tests](https://img.shields.io/badge/Tests-287%20runtime%20checks%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-397%20runtime%20checks%20passing-brightgreen)
 
 SMALLC99 is a C compiler that runs **on** the TMS99105 SBC V4 and produces
 TMS9900 assembly for the SBC's own assembler (`R99`) and linker (`LINK99`).
 It descends from J. E. Hendrix's Small-C 2.2, and extends it with structures
-and unions, multi-level pointers, multi-dimensional arrays, and error reporting.
+and unions, multi-level pointers, multi-dimensional arrays, ANSI function
+definitions alongside K&R, `enum`, `static` locals, local initialisers,
+macros with arguments, and error reporting.
 
 The compiler is far larger than the 64K the processor can address, so it is
 built as a small **resident** part plus **overlays** that are swapped through
@@ -37,7 +39,7 @@ ALL POINTER TESTS PASSED
 | `PTRTEST.C` — pointers to pointers, arrays of pointers | 44 | all pass |
 | `ARRTEST.C` — multi-dimensional arrays | 50 | all pass |
 | `DECLTEST.C` — `enum`, `static`, `const`, ANSI functions | 60 | all pass |
-| `INITTEST.C` — local initialisers, macros with arguments | 50 | all pass (emulator) |
+| `INITTEST.C` — local initialisers, macros with arguments | 50 | all pass |
 | `ERRTEST.C` — error reporting | 3 planted errors | all reported |
 
 ---
