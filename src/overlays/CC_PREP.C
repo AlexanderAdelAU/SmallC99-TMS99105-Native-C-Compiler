@@ -413,7 +413,7 @@ preprocess()
             if(search(msname, macn, NAMESIZE+2, MACNEND, MACNBR, 0)) {
                 k = getint(cptr+NAMESIZE, 2);
                 while(an(ch)) gch();
-                if(macq[k] != 1)
+                if(macq[k] != 1 && macq[k] != 127)
                     while(c = macq[k++]) keepch(c);
                 else if(macall(k) == 0) {      /* F without (: a name */
                     k = 0;

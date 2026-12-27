@@ -3,7 +3,7 @@
 ![CPU](https://img.shields.io/badge/CPU-TMS99105-blue)
 ![Language](https://img.shields.io/badge/Language-Small--C%20%2B%20structs%2C%20ANSI%2C%20macros-green)
 ![Memory](https://img.shields.io/badge/Memory-64K%20paged%20to%201MB-orange)
-![Tests](https://img.shields.io/badge/Tests-397%20runtime%20checks%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-438%20runtime%20checks%20passing-brightgreen)
 
 SMALLC99 is a C compiler that runs **on** the TMS99105 SBC V4 and produces
 TMS9900 assembly for the SBC's own assembler (`R99`) and linker (`LINK99`).
@@ -40,6 +40,7 @@ ALL POINTER TESTS PASSED
 | `ARRTEST.C` — multi-dimensional arrays | 50 | all pass |
 | `DECLTEST.C` — `enum`, `static`, `const`, ANSI functions | 60 | all pass |
 | `INITTEST.C` — local initialisers, macros with arguments | 50 | all pass |
+| `TYPETEST.C` — `typedef` | 41 | all pass (emulator) |
 | `ERRTEST.C` — error reporting | 3 planted errors | all reported |
 
 ---
@@ -75,6 +76,13 @@ ALL POINTER TESTS PASSED
 - **`static`:** locals keep their value between calls and may be
   initialised with constants or `{ ... }`; at file scope it is accepted (the
   name is still exported).
+- **`typedef`:** of `char`, `int`, `unsigned`, `enum`, structs and unions
+  (named or `struct { ... }`) and pointers to any of them, several names per
+  typedef (`typedef struct node NODE, *NODEP;`), at file scope or in a
+  block. A typedef name works wherever a type does: globals, locals,
+  parameters, return types, members, `sizeof`, `static`, `extern`.
+  `STR a, b;` makes both pointers.
+- **Anonymous structs and unions:** `struct { int x, y; } p;`.
 - **`const`, `volatile`:** accepted and ignored.
 - **Operators:** the full C set — arithmetic, bitwise, shifts, relational,
   logical, `?:`, the comma operator, all compound assignments, `++`/`--`
@@ -103,7 +111,8 @@ ALL POINTER TESTS PASSED
 | Feature | Notes |
 |---|---|
 | `long`, `float`, `double` | |
-| Casts, `typedef`, `register` | |
+| Casts, `register` | |
+| `typedef` of arrays and functions; typedefs scoped to a block | A typedef is visible to the end of the file. A pointer typedef's declaration must keep its names on one line |
 | Initialisers for local arrays and structs | Use a `static` local, or assign |
 | `sizeof(expression)` | `sizeof(type)` and `sizeof(name)` work |
 | Return types other than `int` and `T *` | `char f()` returns an `int` |
@@ -173,7 +182,7 @@ per segment. SMALLC99 uses them like this:
 | 1 | `EXPR` — expressions | Operators and precedence, function calls, member access, pointer scaling. Four pages mapped together as one 16K engine |
 | 2 | `STMT` — statements | Control flow, local declarations and initialisers, `enum` and `static` locals. Three pages |
 | 3 | `DECL` — declarations | Global variables and their initial values |
-| 4 | `PREP` — preprocessor | Reading source lines, `#define`, macros with arguments, `#include`, `#ifdef`, `#asm`, macro table. Three pages |
+| 4 | `PREP` — preprocessor | Reading source lines, `#define`, macros with arguments, `#include`, `#ifdef`, `#asm`, macro table, `typedef`. Four pages |
 | 5 | `DFUN` — define function | Function headers and parameter declarations |
 | 6 | `CGEN` — code generator | Optimizes each expression's p-codes (peephole rules) and turns them into TMS9900 assembly from templates |
 | 7 | `CLI` — command line | Options and file names at start-up; error reports |
@@ -230,7 +239,7 @@ assembly to write and nothing else to edit.
 - segments are contiguous and inside >8000–BFFF; no page is used twice.
 
 **Checked by the build**, from the linker's own output: STMT is `8/3 9/14 A/3`,
-PREP is `8/9 9/10 A/2`,
+PREP is `8/9 9/10 A/2 B/2`,
 CGEN is `8/11 9/13 A/1` with `ccout` in >8000 and `setcodes` in >9000, CLI is
 `A/12`, and every `R_*` reference resolves inside resident memory.
 
@@ -262,7 +271,10 @@ SMALLC99 is a single-pass compiler:
    the line are written back to `mline` and scanned again, so macros in the
    arguments and the body expand too. A function-like macro is stored as
    byte 1, the parameter count + 1, then the body with each parameter as
-   byte 128+i.
+   byte 128+i. A `typedef` (`CC_MACY`, >B000) is stored as a macro too:
+   byte 127, the star count + 1, then the type's text (`struct _T3`). At
+   the start of a declaration `tdexp()` also gives the stars to every
+   declarator on the line, so `STR a, b;` reads as `char * a, * b;`.
 2. The resident parse loop sends each declaration to **DECL** or **STRD**,
    and each function to **DFUN**, which parses its body through **STMT**.
    An ANSI header (`int f(int a)`) reaches DECL first: DECL records the
@@ -476,7 +488,7 @@ The regression suite built on it:
 - compiles 24 programs (the tests, fixtures and the compiler's own sources)
   and requires every `.A99` to be byte-identical to a reference;
 - assembles, links and runs `LANGTEST`, `STRUCTTEST`, `PTRTEST`,
-  `ARRTEST`, `CMPTEST`, `DECLTEST` and `INITTEST` in the emulator.
+  `ARRTEST`, `CMPTEST`, `DECLTEST`, `INITTEST` and `TYPETEST` in the emulator.
 
 Every change is proved there before it reaches the SBC; so far every result
 on the hardware has matched the emulator exactly.
@@ -488,7 +500,7 @@ on the hardware has matched the emulator exactly.
 | Folder | Contents |
 |---|---|
 | `src/resident/` | Driver, scanner, symbol tables, data, output layer, overlay manager (`OVLMGR.A99`), OVL99 call gate (`OVCALL.A99`), `elsize()` |
-| `src/overlays/` | The overlay modules: `CC_EXPR_A`–`D`, `CC_STMT`, `CC_STMT_R`, `CC_DECL`, `CC_STRD`, `CC_PREP`, `CC_MACS`, `CC_DFUN`, `CC_CG99`, `CC_CG99T`, `CC_CG99R`, `CC_CL99` |
+| `src/overlays/` | The overlay modules: `CC_EXPR_A`–`D`, `CC_STMT`, `CC_STMT_R`, `CC_DECL`, `CC_STRD`, `CC_PREP`, `CC_MACS`, `CC_MACX`, `CC_MACY`, `CC_STMT_X`, `CC_DFUN`, `CC_CG99`, `CC_CG99T`, `CC_CG99R`, `CC_CL99` |
 | `OVLMAP.TXT` | The OVL99 overlay map, read by `link99 -Y` |
 | `lib/` | C run-time objects and libraries (`CLIB99`, `IOLIB99`), and `LCALL.R99` (32-bit arithmetic) |
 | `tests/` | Regression programs |
@@ -508,9 +520,9 @@ on the hardware has matched the emulator exactly.
 2. **Self-hosting.** SMALLC99 already compiles all of its own sources without
    errors; once its code is dense enough, a stage-2 compiler built by
    SMALLC99 itself will replace smallcp for everyday builds.
-3. Casts and `sizeof(expression)`, `typedef`, `long`, `#if`/`#undef`, and
-   structs phase 2 (`enum`, `static`, `const`, ANSI definitions, local
-   initialisers and macros with arguments are done).
+3. Casts and `sizeof(expression)`, `long`, `#if`/`#undef`, and structs
+   phase 2 (`enum`, `static`, `const`, ANSI definitions, local initialisers,
+   macros with arguments and `typedef` are done).
 
 ---
 

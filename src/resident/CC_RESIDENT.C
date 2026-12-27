@@ -275,7 +275,9 @@ parse()
     int k, s;
 
     while(eof == 0) {
-        if(amatch("extern", 6))
+        if(amatch("typedef", 7))
+            R_TYPEDEF();
+        else if(amatch("extern", 6))
             R_DODECL(EXTERNAL);
         else {
             s = amatch("static", 6);    /* file scope: an ordinary global */

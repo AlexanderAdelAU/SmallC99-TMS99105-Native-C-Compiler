@@ -123,6 +123,7 @@ macall(k) int k;
     int n, na, d;
     char c;
 
+    if(macq[k] == 127) return tdexp(k);
     p = lptr;
     while(*p == ' ' || *p == 9) ++p;
     if(*p != '(') return 0;
