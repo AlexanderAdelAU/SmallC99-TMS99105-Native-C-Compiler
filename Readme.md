@@ -246,6 +246,13 @@ SMALLC99 is a single-pass compiler:
 1. **PREP** reads and preprocesses a line into the resident line buffer.
 2. The resident parse loop sends each declaration to **DECL** or **STRD**,
    and each function to **DFUN**, which parses its body through **STMT**.
+   An ANSI header (`int f(int a)`) reaches DECL first: DECL records the
+   name and return type, sets `fnpend`, and leaves `lptr` at the `(` for
+   DFUN to read the typed parameters. A K&R header goes straight to DFUN.
+   Inside a function, `enum` and `static` declarations are handled by
+   `CC_STMT_R` (page 14, part of the STMT overlay): enum constants become
+   `#define`s, and each static local becomes a hidden `_S<n>` global,
+   emitted in place with a branch around it.
 3. **STMT** and **EXPR** call `gen(pcode, value)` to record each operation
    in a resident staging buffer.
 4. **CGEN** runs a peephole optimizer over each staged expression, then
@@ -272,7 +279,15 @@ bit  0     unsigned — or, with bit 1, a ROW of a multi-dimensional array
 The symbol table's IDENT field supplies the first level of indirection
 (`VARIABLE`, `POINTER`, `ARRAY`, `FUNCTION`). So `char **pp` is a POINTER
 whose type is "char, one extra level", and `char *tab[5]` is an ARRAY of
-that same type. One resident routine, `elsize()`, gives the size of any type
+that same type.
+
+Two fields have extra uses:
+
+- A `FUNCTION` entry whose SIZE is 1 returns a pointer to its TYPE
+  (`char *f()`); SIZE 0 means it returns `int`.
+- A local entry with class `STATIC` is a static local: its OFFSET holds the
+  address of the matching `_S<n>` global entry, which `primary()` uses in
+  its place. One resident routine, `elsize()`, gives the size of any type
 — 1 or 2 for scalars, 2 for any pointer, or the struct's size from the tag
 table — and every size calculation in the compiler goes through it.
 
