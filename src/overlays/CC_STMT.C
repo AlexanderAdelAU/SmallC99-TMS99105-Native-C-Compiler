@@ -200,7 +200,7 @@ statement()
     }
     else {
         if(declared >= 0) {
-            if(ncmp > 1)
+            if(ncmp > 1 && declared)
                 nogo = declared;        /* disable goto */
             gen(ADDSP, csp - declared);
             declared = -1;
@@ -271,53 +271,6 @@ statement()
     }
 
     return lastst;
-}
-
-/*
-** Declare local variables. CCC1 declloc().
-**
-** Never moves the stack: accumulates declared and records each
-** symbol's offset as csp - declared, computed BEFORE csp moves.
-** statement() emits the one ADDSP later.
-**
-** aid is ARRAY: an unsized "[]" is an error for a local, where
-** doargs() passes POINTER because an array argument decays.
-*/
-declloc(type) int type;
-{
-    int id, sz, alloc, t, t2;
-
-    if(swactive)     error("not allowed in switch");
-    if(noloc)        error("not allowed with goto");
-    if(declared < 0) error("must declare first in block");
-
-    while(1) {
-        if(endst()) return;
-
-        t = type;               /* per declarator: char *a, b; */
-        decl(&t, ARRAY, &id, &sz);
-        if(id == ARRAY) {       /* further [..]: rows (CC_STRD) */
-            t2 = R_STRUCT(2, t);
-            if(t2 != t) sz = sz / elsize(t) * elsize(t2);
-            t = t2;
-        }
-
-        /* TMS ABI: sz is the C object size and must remain exact so
-        ** sizeof(local) sees the logical size.  alloc is the physical
-        ** stack slot, rounded to a whole word so SP and every
-        ** FP-relative object address remain even.  A scalar char thus
-        ** has sizeof 1 but occupies a 2-byte local stack slot; char[3]
-        ** has sizeof 3 but occupies 4 bytes of stack.
-        */
-        alloc = sz;
-        if(alloc & 1) ++alloc;
-
-        declared += alloc;
-        addsym(ssname, id, t, sz, csp - declared,
-               &locptr, AUTOMATIC);
-
-        if(match(",") == 0) return;
-    }
 }
 
 /*

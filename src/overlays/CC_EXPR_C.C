@@ -160,7 +160,7 @@ extern int *snext;
 /***************** precedence levels ******************/
 
 level1(is) int is[];  {
-  int k, is2[7], is3[2], oper, oper2;
+  int k, oper, oper2;
   k = down1(level2, is);
   if(is[TC]) gen(GETw1n, is[CV]);
        if(match("|="))  {oper =        oper2 = OR12;}
@@ -180,6 +180,8 @@ level1(is) int is[];  {
     needlval();
     return 0;
     }
+  {                   /* only for assignments - the stack is short */
+  int is2[7], is3[2];
   is3[ST] = is[ST];
   is3[TI] = is[TI];
   if(is[TI]) {                             /* indirect target */
@@ -200,6 +202,7 @@ level1(is) int is[];  {
       }
     }
   store(is3);                              /* store result */
+  }
   return 0;
   }
 
@@ -276,24 +279,43 @@ down2(oper, oper2, level, is, is2)
   }
 
 /*
-** drop to a lower level
+** Binary operators of levels 5 (|) to 12 (* / %), by precedence
+** climbing.  This replaces CCC3 down(), where each of the eight levels
+** called the next through down() and down1() before an operand was
+** read: about 240 bytes of C stack per level of parentheses, and the
+** stack (segment 0, >0FFE down to >0500) holds under 3K.  Here an
+** operand is read at level13 at once, and the operator that follows
+** decides the level.  The calls to down1(), down2() and fetch() are
+** the ones down() made, in the same order, so the code is unchanged.
 */
-down(opstr, opoff, level, is)
-  char *opstr;  int opoff, (*level)(), is[]; {
-  int k;
-  k = down1(level, is);
-  if(nextop(opstr) == 0) return k;
-  if(k) fetch(is);
+/* Each level's operators, for nextop(), and its first entry in op[] */
+char opstrs[] = "|\0^\0&\0== !=\0<= >= < >\0>> <<\0+ -\0* / %";
+int opstat[8] = {0, 2, 4, 6, 12, 22, 28, 32};
+int opoffs[8] = {0, 1, 2, 3, 5, 9, 11, 13};
+
+climb(lev, is) int lev, is[]; {
+  int k, l;
+  k = down1(level13, is);
   while(1) {
-    if(nextop(opstr)) {
+    l = 12;
+    while(l >= lev) {
+      if(nextop(opstrs + opstat[l - 5])) break;
+      --l;
+      }
+    if(l < lev) return k;
+    if(k) {
+      fetch(is);
+      k = 0;
+      }
+    {
       int is2[7];     /* allocate only if needed */
       bump(opsize);
-      opindex += opoff;
-      down2(op[opindex], op2[opindex], level, is, is2);
+      opindex += opoffs[l - 5];
+      down2(op[opindex], op2[opindex], nextlv(l), is, is2);
       }
-    else return 0;
     }
   }
+
 
 /*
 ** unary drop to a lower level

@@ -114,7 +114,8 @@
 
 #define NAMESIZE  16
 #define NAMEMAX   15
-#define LINEMAX 127
+#define LINEMAX 127     /* longest source line */
+#define PLINEMAX 255    /* longest line after macro expansion */
 
 /*
 ** Macro pool sizing. MUST MATCH CC_MACS.C EXACTLY -- the pools are
@@ -162,6 +163,9 @@ extern int getc();
 /* Defined in CC_MACS.C -- the second page of this same overlay. */
 extern char macn[];
 extern char macq[];
+
+/* Defined in CC_MACX.C -- the third page (>A000): macros with arguments. */
+extern int macdep;
 
 /*
 ** Fetch one source line into the buffer "line" points at.
@@ -264,7 +268,7 @@ inline()
 */
 keepch(c) char c;
 {
-    if(pptr < LINEMAX)
+    if(pptr < PLINEMAX - 1)         /* keep pline[PLINEMAX] for the NUL */
         pline[++pptr] = c;
 }
 
@@ -355,6 +359,7 @@ preprocess()
     }
 
     pptr = -1;
+    macdep = 0;
 
     while(ch != NEWLINE && ch) {
         if(white()) {
@@ -407,8 +412,13 @@ preprocess()
             msname[k] = NULL;
             if(search(msname, macn, NAMESIZE+2, MACNEND, MACNBR, 0)) {
                 k = getint(cptr+NAMESIZE, 2);
-                while(c = macq[k++]) keepch(c);
                 while(an(ch)) gch();
+                if(macq[k] != 1)
+                    while(c = macq[k++]) keepch(c);
+                else if(macall(k) == 0) {      /* F without (: a name */
+                    k = 0;
+                    while(c = msname[k++]) keepch(c);
+                }
             }
             else if(astreq(msname, "const", 5)
                  || astreq(msname, "volatile", 8))
@@ -421,8 +431,8 @@ preprocess()
         else keepch(gch());
     }
 
-    if(pptr >= LINEMAX) error("line too long");
-    keepch(NULL);
+    if(pptr >= PLINEMAX - 1) error("line too long");
+    pline[++pptr] = NULL;
     line = pline;
     bump(0);
 }
@@ -458,8 +468,12 @@ dodefine()
     }
 
     putint(macptr, cptr+NAMESIZE, 2);
-    while(white()) gch();
-    while(putmac(gch())) ;
+    if(ch == '(')
+        defargs();          /* NAME(params): CC_MACX */
+    else {
+        while(white()) gch();
+        while(putmac(gch())) ;
+    }
 
     if(macptr >= MACMAX)
         error("macro string queue full");

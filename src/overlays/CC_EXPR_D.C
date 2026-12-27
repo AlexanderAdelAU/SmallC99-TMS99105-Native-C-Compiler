@@ -329,14 +329,26 @@ fetch(is) int is[]; {
 
 level3 (is) int is[]; {return skim("||", EQ10f, 1, 0, level4,  is);}
 level4 (is) int is[]; {return skim("&&", NE10f, 0, 1, level5,  is);}
-level5 (is) int is[]; {return down("|",            0, level6,  is);}
-level6 (is) int is[]; {return down("^",            1, level7,  is);}
-level7 (is) int is[]; {return down("&",            2, level8,  is);}
-level8 (is) int is[]; {return down("== !=",        3, level9,  is);}
-level9 (is) int is[]; {return down("<= >= < >",    5, level10, is);}
-level10(is) int is[]; {return down(">> <<",        9, level11, is);}
-level11(is) int is[]; {return down("+ -",         11, level12, is);}
-level12(is) int is[]; {return down("* / %",       13, level13, is);}
+level5 (is) int is[]; {return climb(5,  is);}  /* |          */
+level6 (is) int is[]; {return climb(6,  is);}  /* ^          */
+level7 (is) int is[]; {return climb(7,  is);}  /* &          */
+level8 (is) int is[]; {return climb(8,  is);}  /* == !=      */
+level9 (is) int is[]; {return climb(9,  is);}  /* <= >= < >  */
+level10(is) int is[]; {return climb(10, is);}  /* >> <<      */
+level11(is) int is[]; {return climb(11, is);}  /* + -        */
+level12(is) int is[]; {return climb(12, is);}  /* * / %      */
+
+/* climb() (CC_EXPR_C) helper: the level of a right operand */
+nextlv(l) int l; {
+  if(l == 5)  return level6;
+  if(l == 6)  return level7;
+  if(l == 7)  return level8;
+  if(l == 8)  return level9;
+  if(l == 9)  return level10;
+  if(l == 10) return level11;
+  if(l == 11) return level12;
+  return level13;
+  }
 
 /* store() moved here from CC_EXPR_A for space (pointer work) */
 #define STRUCTBIT 2
