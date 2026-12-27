@@ -300,6 +300,69 @@ does, so `m[i][j]` is two ordinary subscripts and `m[i]` can be passed as an
 
 ---
 
+## Porting to a 74LS612 mapper
+
+SMALLC99 needs one thing from the hardware: a map register per 4K segment
+that selects the physical page behind it, and a way to switch mapping off
+(PSEL). TI's 74LS612 does both in one chip, so a board built around it can
+run SMALLC99 with changes only to the low-level map code.
+
+**What stays the same**
+
+- The compiler sources, `OVLMAP.TXT`, `OVL_TABLE`, the EXE format and
+  LINK99: they only deal in (segment, page) pairs.
+- The memory model, if the '612 is wired as below: physical address =
+  page × 64K + CPU address, so "page 3 behind segment A" means the same thing.
+
+**Wiring**
+
+| This board | 74LS612 board |
+|---|---|
+| 6116 map and the 74F157 that switches its address inputs | The '612's 16 map registers: `MA0-MA3` ← CPU `A0-A3` when mapping, `RS0-RS3` when a register is written. No external switch |
+| GAL `SA0-SA3` → SRAM `A0-A3` | Four of `MO0-MO7` → SRAM `A0-A3`. CPU `A0-A14` still drive SRAM `A4-A18` directly |
+| PSEL (XOP 0 `PSEL_DIS`, XOP 1 `PSEL_EN`) | `MM`: high is pass mode |
+| Map write: `LDCR` to CRU `>80C0` + segment × 2, through U31 onto the PIO bus | `CS`, `STROBE`, `R/W` and `D0-D11`, from a decoded I/O address |
+| GAL `IS_PAGED`: segments 0, E and F always page 0 | Keep those three registers at 0 in software (or gate `MM`) |
+
+- **Take the page from `MO0-MO7`, not `MO8-MO11`.** In pass mode `MO8-MO11`
+  copy `MA0-MA3` and `MO0-MO7` are driven low, so page bits taken from
+  `MO0-MO7` make pass mode behave exactly like PSEL off (page 0 everywhere).
+  `MO8-MO11` are not needed: the CPU's `A0-A3` already reach the SRAM.
+- **Reset.** The '612 has no reset; its registers are undefined at power-up.
+  `MM` must come up high (pass mode) until the map has been loaded, for
+  example from a flip-flop that reset sets.
+
+**Software to change**
+
+- `src/resident/OVLMGR.A99`: the CRU-write sequence in the pair loop becomes
+  a write to the '612 register for that segment. Other OVL99 programs use
+  the same routine from `ovl99_runtime` in the
+  [TMS99105-SBC](https://github.com/AlexanderAdelAU/TMS99105-SBC) repository.
+- The monitor's PSEL XOP handlers, and the shell's map routines (the EXE
+  loader writes the map as it loads each page).
+- The register value: the page shifted into the `MO` bits that are wired.
+- `tools/sbcemu`, whose mapper model decodes the CRU writes.
+
+**Timing**
+
+- The '612 sits where the 6116 and the GAL's `SA` path are now. The timing
+  diagram in
+  [TMS99105-SBC-V4-Paged-Memory-System](https://github.com/AlexanderAdelAU/TMS99105-SBC-V4-Paged-Memory-System)
+  gives the budget: the page bits must be valid before the RAM needs its
+  address. Compare it with the '612's map-mode `MA`-to-`MO` delay plus the
+  RAM's access time.
+- The '612 does not latch its outputs. The 74LS610 does, and its latch can
+  play the part of the registered `SA0-SA3` (GAL rev 24X), which hold the
+  page for the whole bus cycle.
+
+**Testing**
+
+- FETCH3, FETCH11 and MIRROR check every page behind every segment; SIEVE
+  and `tools/sbcemu/runtests.sh` check the compiler.
+- Stuart Conner's Mini-Cortex puts a 74LS612 in front of its RAM: a worked
+  example of the wiring and of pass mode at reset
+  ([Mini-Cortex](https://www.stuartconner.me.uk/mini_cortex/mini_cortex.htm)).
+
 ## Building
 
 ### Two toolchains
