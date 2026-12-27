@@ -39,6 +39,20 @@
 #define JMPm    40
 #define LABm    41
 
+#define BYTE_   10
+#define BYTEr0  12
+#define WORD_   37
+
+#define BPW      2
+#define NAMESIZE 16
+#define ARRAY    2
+#define POINTER  3
+#define CHR      4
+#define UCHR     5
+#define INT      8
+#define UINT     9
+#define STATIC   2
+
 extern int ch;
 extern int usexpr;
 extern int nogo;
@@ -46,9 +60,13 @@ extern int noloc;
 extern int swactive;
 extern int *wqptr;
 
+extern int nch;
+
+extern char *line;
 extern char *lptr;
 extern char *cptr;
 extern char *locptr;
+extern char *glbptr;
 extern char ssname[];
 
 /*
@@ -91,7 +109,7 @@ int swstab[180];
 */
 doexpr(use) int use;
 {
-    int const;
+    int cnst;
     int val;
     int *before;
     int *start;
@@ -100,7 +118,7 @@ doexpr(use) int use;
 
     while(1) {
         setstage(&before, &start);
-        expression(&const, &val);
+        expression(&cnst, &val);
         clearstage(before, start);
 
         if(ch != ',')
@@ -236,4 +254,160 @@ dodefault()
 
     need(":");
     gen(LABm, swdefault = getlabel());
+}
+
+/*
+** Decimal digits of n at p, NUL-terminated.  Returns the end.
+*/
+putdec(n, p) int n; char *p;
+{
+    char d[7];
+    int k;
+
+    if(n < 0) {
+        *p++ = '-';
+        n = -n;
+    }
+    k = 0;
+    do {
+        d[k++] = n % 10 + '0';
+        n = n / 10;
+    } while(n);
+    while(k) *p++ = d[--k];
+    *p = 0;
+    return p;
+}
+
+/*
+** enum [tag] { NAME [= constant], ... }   -- after "enum".
+**
+** Each enumerator becomes a macro, "#define NAME value", through the
+** preprocessor's own dodefine() (R_DEFINE) on a one-line buffer, so
+** later lines see the value exactly as a #define.  The tag is
+** accepted and ignored; enum objects are declared as int by the
+** caller.  Limitations: an enumerator is visible from the NEXT
+** source line, and enumerators are file-wide even inside a function.
+** Reached as R_ENUM from CC_DECL and directly from statement().
+*/
+doenum()
+{
+    char tag[NAMESIZE], buf[NAMESIZE+8];
+    char *sline, *slptr, *p;
+    int v, k;
+
+    symname(tag);
+    if(match("{") == 0) return;
+    v = 0;
+    while(1) {
+        if(match("}")) return;          /* allows a trailing comma */
+        if(symname(ssname) == 0) {
+            illname();
+            return;
+        }
+        if(match("="))
+            R_CEXPR(&v);
+        p = buf;
+        k = 0;
+        while(*p = ssname[k++]) ++p;
+        *p++ = ' ';
+        putdec(v, p);
+        sline = line;
+        slptr = lptr;
+        line = buf;
+        bump(0);
+        R_DEFINE();
+        line = sline;
+        lptr = slptr - 1;
+        bump(1);
+        ++v;
+        if(match(",") == 0) {
+            need("}");
+            return;
+        }
+    }
+}
+
+/*
+** static locals -- after "static" inside a function.
+**
+** The object is an ordinary global with a private name, _S<n>, so it
+** keeps its value between calls; its data is emitted in line, behind
+** a jump.  The local name is an alias: a local-table entry of class
+** STATIC whose OFFSET holds the global entry, which primary() follows.
+** Initialisers: constants, or { constants } for arrays.
+*/
+dostatic()
+{
+    int t, k, t2, id, sz, es, v, lab;
+    char *g, mname[10];
+
+    if(amatch("char", 4)) t = CHR;
+    else if(amatch("unsigned", 8)) {
+        if(amatch("char", 4)) t = UCHR;
+        else {
+            amatch("int", 3);
+            t = UINT;
+        }
+    }
+    else if(amatch("struct", 6)) t = R_STRUCT(0, 1);
+    else if(amatch("union", 5))  t = R_STRUCT(1, 1);
+    else if(amatch("enum", 4)) {
+        doenum();
+        t = INT;
+    }
+    else {
+        amatch("int", 3);
+        t = INT;
+    }
+
+    lab = getlabel();
+    gen(JMPm, lab);                     /* data in the code: skip it */
+    while(1) {
+        if(endst()) break;
+        k = t;
+        decl(&k, ARRAY, &id, &sz);
+        if(id == ARRAY) {               /* further [..]: rows */
+            t2 = R_STRUCT(2, k);
+            if(t2 != k) sz = sz / elsize(k) * elsize(t2);
+            k = t2;
+        }
+        mname[0] = '_';
+        mname[1] = 'S';
+        putdec(getlabel(), mname + 2);
+        g = addsym(mname, id, k, sz, 0, &glbptr, STATIC);
+        addsym(ssname, id, k, sz, g, &locptr, STATIC);
+
+        es = BPW;
+        if(id != POINTER && elsize(k) == 1) es = 1;
+        pstr(mname);                    /* (outname is the file name) */
+        if(match("=")) {
+            if(match("{")) {
+                while(sz >= es) {
+                    R_CEXPR(&v);
+                    sdata(v, es);
+                    sz -= es;
+                    if(match(",") == 0) break;
+                }
+                need("}");
+            }
+            else {
+                R_CEXPR(&v);
+                sdata(v, es);
+                sz -= es;
+            }
+        }
+        if(sz > 0) gen(BYTEr0, sz);
+        pstr("\tEVEN");
+        pnl();
+        if(match(",") == 0) break;
+    }
+    gen(LABm, lab);
+}
+
+sdata(v, es) int v, es;
+{
+    if(es == 1) gen(BYTE_, 0);
+    else        gen(WORD_, 0);
+    pdec(v);
+    pnl();
 }

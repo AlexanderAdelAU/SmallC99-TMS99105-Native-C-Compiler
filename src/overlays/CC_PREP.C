@@ -410,6 +410,9 @@ preprocess()
                 while(c = macq[k++]) keepch(c);
                 while(an(ch)) gch();
             }
+            else if(astreq(msname, "const", 5)
+                 || astreq(msname, "volatile", 8))
+                ;           /* type qualifiers: accepted and dropped */
             else {
                 k = 0;
                 while(c = msname[k++]) keepch(c);

@@ -36,6 +36,7 @@ ALL POINTER TESTS PASSED
 | `STRUCTTEST.C` — structures and unions | 60 | all pass |
 | `PTRTEST.C` — pointers to pointers, arrays of pointers | 44 | all pass |
 | `ARRTEST.C` — multi-dimensional arrays | 50 | all pass |
+| `DECLTEST.C` — `enum`, `static`, `const`, ANSI functions | 60 | all pass (emulator) |
 | `ERRTEST.C` — error reporting | 3 planted errors | all reported |
 
 ---
@@ -57,9 +58,18 @@ ALL POINTER TESTS PASSED
   (`struct node { int v; struct node *next; }`), pointers to structs as
   parameters, `sizeof(struct tag)`.
 - **Declarations:** global, local (automatic) and `extern` variables;
-  K&R-style function definitions (`add(a, b) int a, b; { ... }`); parameters
-  such as `char **argv` or `char *argv[]`; initialisers for scalars, arrays and
-  strings.
+  parameters such as `char **argv` or `char *argv[]`; initialisers for
+  scalars, arrays and strings.
+- **Function definitions, both styles:** K&R (`add(a, b) int a, b; { ... }`)
+  and ANSI (`int add(int a, int b) { ... }`, `void f(void)`,
+  `char *skip(char *s)`). Prototypes (`int f(int);`) are accepted.
+- **`enum`:** global or local, tagged or not, with `= constant expression`
+  values; the constants are compile-time integers, an enum variable is an
+  `int`.
+- **`static`:** locals keep their value between calls and may be
+  initialised with constants or `{ ... }`; at file scope it is accepted (the
+  name is still exported).
+- **`const`, `volatile`:** accepted and ignored.
 - **Operators:** the full C set — arithmetic, bitwise, shifts, relational,
   logical, `?:`, the comma operator, all compound assignments, `++`/`--`
   (prefix and postfix), unary `&` and `*`, `sizeof`, subscripts; pointer
@@ -69,7 +79,8 @@ ALL POINTER TESTS PASSED
   `default`, `break`, `continue`, `goto` and labels, `return`, compound
   blocks with local declarations.
 - **Functions:** recursion; calls through a function pointer `(*fp)()`;
-  functions are untyped and return `int`, in classic Small-C style.
+  results are `int`, except that a function declared `T *f()` returns a
+  pointer to `T` (so `*f()` and `f()[i]` work).
 - **Calls to `printf`, `fprintf`, `sprintf`, `scanf`, `fscanf`, `sscanf`**
   pass their argument count the way smallcp does (`LI R1,n` /
   `BL @_setargc`), which is how CLIB99's versions read it. Other calls pass
@@ -84,9 +95,11 @@ ALL POINTER TESTS PASSED
 | Feature | Notes |
 |---|---|
 | `long`, `float`, `double` | |
-| Casts, `typedef`, `enum` | |
-| `static`, `register` | |
-| Typed function definitions (`int f() {}`, `char *f()`), forward declarations | Functions are declared implicitly on first use |
+| Casts, `typedef`, `register` | |
+| Local initialisers (`int x = 3;` inside a function) | Except for `static` locals |
+| `sizeof(expression)` | `sizeof(type)` and `sizeof(name)` work |
+| Return types other than `int` and `T *` | `char f()` returns an `int` |
+| A prototype split over several lines | Taken as a definition |
 | `#if`, `#undef`, nested `#include` | |
 | Macros with arguments | **Accepted but not expanded** — `SQ(3)` keeps `x`; avoid |
 | Struct assignment, passing or returning structs by value, struct initialisers | Structs phase 2 |
@@ -363,8 +376,8 @@ The regression suite built on it:
 
 - compiles 24 programs (the tests, fixtures and the compiler's own sources)
   and requires every `.A99` to be byte-identical to a reference;
-- assembles, links and runs `LANGTEST`, `STRUCTTEST`, `PTRTEST` and
-  `ARRTEST` in the emulator.
+- assembles, links and runs `LANGTEST`, `STRUCTTEST`, `PTRTEST`,
+  `ARRTEST`, `CMPTEST` and `DECLTEST` in the emulator.
 
 Every change is proved there before it reaches the SBC; so far every result
 on the hardware has matched the emulator exactly.
@@ -396,7 +409,8 @@ on the hardware has matched the emulator exactly.
 2. **Self-hosting.** SMALLC99 already compiles all of its own sources without
    errors; once its code is dense enough, a stage-2 compiler built by
    SMALLC99 itself will replace smallcp for everyday builds.
-3. `enum`, `typedef`, casts, macros with arguments, and structs phase 2.
+3. `typedef`, casts, `long`, macros with arguments, and structs phase 2
+   (`enum`, `static`, `const` and ANSI definitions are done).
 
 ---
 
