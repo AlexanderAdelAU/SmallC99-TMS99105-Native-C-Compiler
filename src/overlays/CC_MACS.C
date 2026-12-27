@@ -30,7 +30,8 @@
 **
 ** DO NOT give this module a second AORG, and do not let it grow past
 ** its page: with 15-char names (NAMESIZE 16) the pools are sized so
-** 150 macros plus putmac() fit with roughly 280 bytes spare. MACNBR was
+** 150 macros plus putmac() and macerr() fit with 4 bytes spare: this
+** page is full.  MACNBR was
 ** reduced from 200 when NAMESIZE widened 9->16 grew macn past the page.
 */
 
@@ -62,6 +63,19 @@ char macq[MACQSIZE];
 ** afterwards; kept verbatim, including returning the character so
 ** dodefine's "while(putmac(gch()));" terminates on the NUL.
 */
+/*
+** Errors for CC_MACX, whose own page (segment A) is unmapped while
+** CLI reports an error.
+*/
+macerr(n) int n;
+{
+    if(n == 1) error("bad macro parameter");
+    else if(n == 2) error("macro expands itself");
+    else if(n == 3) error("macro call not closed");
+    else if(n == 4) error("wrong number of macro arguments");
+    else error("macro expansion too long");
+}
+
 putmac(c) char c;
 {
     macq[macptr] = c;

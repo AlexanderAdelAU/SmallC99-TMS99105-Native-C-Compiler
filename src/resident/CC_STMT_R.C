@@ -411,3 +411,14 @@ sdata(v, es) int v, es;
     pdec(v);
     pnl();
 }
+
+/*
+** Errors for CC_STMT_X (segment A), whose strings CLI would unmap.
+*/
+initerr(n) int n;
+{
+    if(n == 1) error("not allowed in switch");
+    else if(n == 2) error("not allowed with goto");
+    else if(n == 3) error("must declare first in block");
+    else error("can't initialise");
+}

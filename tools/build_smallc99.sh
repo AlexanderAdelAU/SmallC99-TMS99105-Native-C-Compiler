@@ -97,5 +97,5 @@ rm -f SMALLC99.EXE
 if grep -qiE '^\s*-\s*(Unresolved|Error):|^\s*\*{3}\s*FATAL' LINK.LOG || [ ! -s SMALLC99.EXE ]; then
   echo "*** link"; grep -iE 'Unresolved|Error:|FATAL' LINK.LOG | head; exit 1
 fi
-grep -q "Version 3.10.3" LINK.LOG || { echo "*** wrong LINK99 version"; exit 1; }
+grep -q "Version 3.10.4" LINK.LOG || { echo "*** wrong LINK99 version"; exit 1; }
 echo "built $out/SMALLC99.EXE ($(wc -c < SMALLC99.EXE) bytes)"

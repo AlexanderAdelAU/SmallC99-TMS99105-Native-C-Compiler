@@ -275,9 +275,11 @@ level14(is)  int *is; {
   }
 
 level2(is1)  int is1[]; {
-  int is2[7], is3[7], k, flab, endlab, *before, *after;
+  int k, flab, endlab;
   k = down1(level3, is1);                   /* expression 1 */
   if(match("?") == 0) return k;
+  {                   /* only for ?: - the stack is short (climb()) */
+  int is2[7], is3[7];
   dropout(k, NE10f, flab = getlabel(), is1);
   if(down1(level2, is2)) fetch(is2);        /* expression 2 */
   else if(is2[TC]) gen(GETw1n, is2[CV]);
@@ -304,6 +306,7 @@ level2(is1)  int is1[]; {
     is1[SA] = is3[SA];
     }
   else error("mismatched expressions");
+  }
   return 0;
   }
 

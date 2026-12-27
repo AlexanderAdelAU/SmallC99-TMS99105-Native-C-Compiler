@@ -49,8 +49,12 @@ int ch, nch, eof, errflag, nxtlab;
 **
 ** blanks() compares "line == mline" to decide whether refilling is
 ** possible, so mline must be a distinct object, not an alias.
+**
+** A source line is at most 127 characters, but both buffers are 256:
+** a macro call is expanded in mline and the result built in pline, and
+** an expansion can be longer than the line it came from.
 */
-#define LINESIZE 128
+#define LINESIZE 256
 
 char mline[LINESIZE];
 char pline[LINESIZE];

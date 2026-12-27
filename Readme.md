@@ -36,7 +36,8 @@ ALL POINTER TESTS PASSED
 | `STRUCTTEST.C` — structures and unions | 60 | all pass |
 | `PTRTEST.C` — pointers to pointers, arrays of pointers | 44 | all pass |
 | `ARRTEST.C` — multi-dimensional arrays | 50 | all pass |
-| `DECLTEST.C` — `enum`, `static`, `const`, ANSI functions | 60 | all pass (emulator) |
+| `DECLTEST.C` — `enum`, `static`, `const`, ANSI functions | 60 | all pass |
+| `INITTEST.C` — local initialisers, macros with arguments | 50 | all pass (emulator) |
 | `ERRTEST.C` — error reporting | 3 planted errors | all reported |
 
 ---
@@ -60,6 +61,9 @@ ALL POINTER TESTS PASSED
 - **Declarations:** global, local (automatic) and `extern` variables;
   parameters such as `char **argv` or `char *argv[]`; initialisers for
   scalars, arrays and strings.
+- **Local initialisers:** `int i = 0, n = strlen(s);`, `char *p = buf;` —
+  any expression, including calls and earlier locals, for scalars and
+  pointers.
 - **Function definitions, both styles:** K&R (`add(a, b) int a, b; { ... }`)
   and ANSI (`int add(int a, int b) { ... }`, `void f(void)`,
   `char *skip(char *s)`). Prototypes (`int f(int);`) are accepted.
@@ -87,8 +91,10 @@ ALL POINTER TESTS PASSED
   no count.
 - **Constants:** decimal, hex, octal, character constants with escapes,
   strings.
-- **Preprocessor:** `#define` (object-like), `#include` (one level),
-  `#ifdef`/`#ifndef`/`#else`/`#endif`, `#asm`/`#endasm`.
+- **Preprocessor:** `#define`, object-like and with arguments
+  (`#define MAX(a, b) ((a) > (b) ? (a) : (b))`, up to 8 parameters, nested
+  calls and macros in the arguments); `#include` (one level);
+  `#ifdef`/`#ifndef`/`#else`/`#endif`; `#asm`/`#endasm`.
 
 ### Not supported
 
@@ -96,19 +102,20 @@ ALL POINTER TESTS PASSED
 |---|---|
 | `long`, `float`, `double` | |
 | Casts, `typedef`, `register` | |
-| Local initialisers (`int x = 3;` inside a function) | Except for `static` locals |
+| Initialisers for local arrays and structs | Use a `static` local, or assign |
 | `sizeof(expression)` | `sizeof(type)` and `sizeof(name)` work |
 | Return types other than `int` and `T *` | `char f()` returns an `int` |
 | A prototype split over several lines | Taken as a definition |
 | `#if`, `#undef`, nested `#include` | |
-| Macros with arguments | **Accepted but not expanded** — `SQ(3)` keeps `x`; avoid |
+| A macro call split over lines, `#` and `##` in macros | |
 | Struct assignment, passing or returning structs by value, struct initialisers | Structs phase 2 |
 
 ### Capacities
 
 | Limit | Value |
 |---|---|
-| Line length | 127 characters (longer lines are reported) |
+| Line length | 127 characters (longer lines are reported); 255 after macro expansion |
+| Nested parentheses | about 10 levels inside a function argument (each level uses ~210 bytes of the C stack in segment 0) |
 | String literals per function | 255 bytes |
 | Global symbols / local symbols | 140 / 25 |
 | Struct tags + row types / struct members (all structs) | 16 / 40 (a row type such as `int[4]` is one tag entry, shared by every array with that row) |
@@ -147,9 +154,9 @@ per segment. SMALLC99 uses them like this:
 
 | Region | Contents |
 |---|---|
-| Segment 0 | Common memory: the shell's workspace, FCB, BDOS gate and stack |
-| Segments 1–7 (`>1000`–`>756D`) | The resident compiler, always mapped: driver, scanner, symbol tables, output layer, overlay manager, OVL99 call gate and thunks |
-| `>756E`–`>7FFF` | The C run-time heap, about 2,700 bytes (file buffers; an `#include` needs ~1,700 bytes of it) |
+| Segment 0 | Common memory: the shell's workspace, FCB, BDOS gate and the C stack (>0FFE down; the BDOS buffer at >0300–>04FF is below it) |
+| Segments 1–7 (`>1000`–`>7857`) | The resident compiler, always mapped: driver, scanner, symbol tables, output layer, overlay manager, OVL99 call gate and thunks |
+| `>7858`–`>7FFF` | The C run-time heap, 1,960 bytes (548 per open file: source, output and an `#include`) |
 | Segments 8–B (`>8000`–`>BFFF`) | The overlay window: one overlay owns it at a time |
 | Segments C–F | The shell, the BDOS and the ROM — never written by the compiler |
 
@@ -162,9 +169,9 @@ per segment. SMALLC99 uses them like this:
 | ID | Overlay | Does |
 |---|---|---|
 | 1 | `EXPR` — expressions | Operators and precedence, function calls, member access, pointer scaling. Four pages mapped together as one 16K engine |
-| 2 | `STMT` — statements | Control flow, local declarations |
+| 2 | `STMT` — statements | Control flow, local declarations and initialisers, `enum` and `static` locals. Three pages |
 | 3 | `DECL` — declarations | Global variables and their initial values |
-| 4 | `PREP` — preprocessor | Reading source lines, `#define`, `#include`, `#ifdef`, `#asm`, macro table |
+| 4 | `PREP` — preprocessor | Reading source lines, `#define`, macros with arguments, `#include`, `#ifdef`, `#asm`, macro table. Three pages |
 | 5 | `DFUN` — define function | Function headers and parameter declarations |
 | 6 | `CGEN` — code generator | Optimizes each expression's p-codes (peephole rules) and turns them into TMS9900 assembly from templates |
 | 7 | `CLI` — command line | Options and file names at start-up; error reports |
@@ -175,7 +182,7 @@ per segment. SMALLC99 uses them like this:
 SMALLC99 uses **OVL99**, the overlay runtime it shares with FileEdit. Every
 cross-overlay call goes through one resident gate. The per-entry glue is built
 by the linker itself from one declaration file, `OVLMAP.TXT`, as 2.11BSD's
-`ovld` did (`link99 -YOVLMAP.TXT`, LINK99 3.10.3 or later).
+`ovld` did (`link99 -YOVLMAP.TXT`, LINK99 3.10.4 or later).
 
 ```
 overlay code           resident                                 overlay code
@@ -220,7 +227,8 @@ assembly to write and nothing else to edit.
   `guest CLI`, which must never map it;
 - segments are contiguous and inside >8000–BFFF; no page is used twice.
 
-**Checked by the build**, from the linker's own output: STMT is `8/3 9/14`,
+**Checked by the build**, from the linker's own output: STMT is `8/3 9/14 A/3`,
+PREP is `8/9 9/10 A/2`,
 CGEN is `8/11 9/13 A/1` with `ccout` in >8000 and `setcodes` in >9000, CLI is
 `A/12`, and every `R_*` reference resolves inside resident memory.
 
@@ -232,6 +240,9 @@ CGEN is `8/11 9/13 A/1` with `ccout` in >8000 and `setcodes` in >9000, CLI is
 - Nothing may pass a pointer to one overlay's static data or string literals
   to an entry in another overlay: the callee's pages can occupy the same
   segment. `swstab`, the macro pools and `code[]` all live in overlay pages.
+- A page in segment A must not pass its own strings to `error()`: CLI maps
+  segment A while it reports. `CC_MACX` and `CC_STMT_X` call `macerr()`
+  and `initerr()` in their segment-9 pages instead.
 
 See [OVL99.md](https://github.com/AlexanderAdelAU/TMS99105-Native-Toolchain/blob/main/OVL99.md)
 for OVL99 in general (runtime, table, map format, rules), including why SMALLC99
@@ -244,6 +255,12 @@ tested on the SBC.
 SMALLC99 is a single-pass compiler:
 
 1. **PREP** reads and preprocesses a line into the resident line buffer.
+   A call of a macro with arguments is expanded by `CC_MACX` (>A000): the
+   body, with the argument text in place of each parameter, and the rest of
+   the line are written back to `mline` and scanned again, so macros in the
+   arguments and the body expand too. A function-like macro is stored as
+   byte 1, the parameter count + 1, then the body with each parameter as
+   byte 128+i.
 2. The resident parse loop sends each declaration to **DECL** or **STRD**,
    and each function to **DFUN**, which parses its body through **STMT**.
    An ANSI header (`int f(int a)`) reaches DECL first: DECL records the
@@ -252,7 +269,9 @@ SMALLC99 is a single-pass compiler:
    Inside a function, `enum` and `static` declarations are handled by
    `CC_STMT_R` (page 14, part of the STMT overlay): enum constants become
    `#define`s, and each static local becomes a hidden `_S<n>` global,
-   emitted in place with a branch around it.
+   emitted in place with a branch around it. `declloc()` is in `CC_STMT_X`
+   (>A000): at `=` it allocates the block's locals so far (one `AI SP`),
+   then parses `name = expression` as an ordinary assignment.
 3. **STMT** and **EXPR** call `gen(pcode, value)` to record each operation
    in a resident staging buffer.
 4. **CGEN** runs a peephole optimizer over each staged expression, then
@@ -397,7 +416,7 @@ commit; the build scripts make the current versions.)
 |---|---|
 | `smallcp.exe` (Small-C/Plus 1.06g) | Compiles SMALLC99's own C sources |
 | `r99.exe` | TMS9900 relocating assembler |
-| `link99.exe` **3.10.3 or later** | Linker; produces the paged EXE and, with `-Y`, the overlay table and thunks. Also checks every object's external-reference slots |
+| `link99.exe` **3.10.4 or later** | Linker; produces the paged EXE and, with `-Y`, the overlay table and thunks. Also checks every object's external-reference slots |
 | `drel.exe` | Object-file dump, for inspecting objects by hand. The build does not use it |
 
 ### Build
@@ -455,7 +474,7 @@ The regression suite built on it:
 - compiles 24 programs (the tests, fixtures and the compiler's own sources)
   and requires every `.A99` to be byte-identical to a reference;
 - assembles, links and runs `LANGTEST`, `STRUCTTEST`, `PTRTEST`,
-  `ARRTEST`, `CMPTEST` and `DECLTEST` in the emulator.
+  `ARRTEST`, `CMPTEST`, `DECLTEST` and `INITTEST` in the emulator.
 
 Every change is proved there before it reaches the SBC; so far every result
 on the hardware has matched the emulator exactly.
@@ -487,8 +506,9 @@ on the hardware has matched the emulator exactly.
 2. **Self-hosting.** SMALLC99 already compiles all of its own sources without
    errors; once its code is dense enough, a stage-2 compiler built by
    SMALLC99 itself will replace smallcp for everyday builds.
-3. `typedef`, casts, `long`, macros with arguments, and structs phase 2
-   (`enum`, `static`, `const` and ANSI definitions are done).
+3. Casts and `sizeof(expression)`, `typedef`, `long`, `#if`/`#undef`, and
+   structs phase 2 (`enum`, `static`, `const`, ANSI definitions, local
+   initialisers and macros with arguments are done).
 
 ---
 
@@ -510,6 +530,10 @@ overlay architecture (the M3x series), then:
 - **Linker-built overlays** — LINK99 3.10.0 builds the table and thunks from
   `OVLMAP.TXT` (`-Y`); the PowerShell generators, `OVLTHUNKS.TXT`,
   `OVLDEFS.INC` and `drel -i` are gone. Tested on the SBC.
+- **Expression stack** — levels 5–12 (`|` to `* / %`) parsed by precedence
+  climbing (`climb()`), not eight nested calls: a level of parentheses took
+  ~470 bytes of the segment-0 C stack and 4–6 levels overran it; now ~210.
+  The code generated is byte-identical.
 
 Along the way the host toolchain was fixed in several silent failure modes:
 link99 (code over 64K, external-plus-offset relocation, library-search
