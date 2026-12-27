@@ -198,6 +198,8 @@ statement()
         dostatic();
         ns();
     }
+    else if(amatch("typedef", 7))       /* CC_MACY (PREP) */
+        R_TYPEDEF();
     else {
         if(declared >= 0) {
             if(ncmp > 1 && declared)

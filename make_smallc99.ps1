@@ -166,7 +166,7 @@ foreach ($name in $commonC) {
 }
 
 $commonOverlays = @(
-    "CC_DECL.C", "CC_PREP.C", "CC_MACS.C", "CC_MACX.C", "CC_STMT.C", "CC_STMT_X.C",
+    "CC_DECL.C", "CC_PREP.C", "CC_MACS.C", "CC_MACX.C", "CC_MACY.C", "CC_STMT.C", "CC_STMT_X.C",
     "CC_EXPR_A.C", "CC_EXPR_B.C", "CC_DFUN.C",
     "CC_EXPR_C.C", "CC_EXPR_D.C", "CC_STRD.C"
 )
@@ -383,6 +383,7 @@ Compile-C "CC_STMT"
 Compile-C "CC_PREP"
 Compile-C "CC_MACS"
 Compile-C "CC_MACX"
+Compile-C "CC_MACY"
 Compile-C "CC_STMT_R"
 Compile-C "CC_STMT_X"
 Compile-C "CC_EXPR_A"
@@ -562,7 +563,7 @@ foreach ($overlay in $OVERLAYS) {
 #   STMT  >8000 page 3 + >9000 page 14 (swstab lives in CC_STMT_R)
 #         + >A000 page 3 (declloc, local initialisers)
 #   PREP  >8000 page 9 + >9000 page 10 (macro pools) + >A000 page 2
-#         (macros with arguments)
+#         (macros with arguments) + >B000 page 2 (typedef names)
 #   CGEN  >8000 page 11 (ccout, code[], qdump) + >9000 page 13 (setcodes)
 #         + >A000 page 1 (the peephole rules)
 #   CLI   >A000 page 12 only (a guest: never the window owner)
@@ -576,14 +577,14 @@ foreach ($line in ($linkOutput -split '\r?\n')) {
     if ($m.Success) { $mapRows[$m.Groups[2].Value] = $m.Groups[3].Value.Trim() -replace '\s+', ' ' }
     Write-Output ("  " + $line.Trim())
 }
-$expectRows = [ordered]@{ STMT = "8/3 9/14 A/3"; PREP = "8/9 9/10 A/2"; CGEN = "8/11 9/13 A/1"; CLI = "A/12" }
+$expectRows = [ordered]@{ STMT = "8/3 9/14 A/3"; PREP = "8/9 9/10 A/2 B/2"; CGEN = "8/11 9/13 A/1"; CLI = "A/12" }
 foreach ($ovl in $expectRows.Keys) {
     if (-not $mapRows.ContainsKey($ovl)) { throw "*** BUILD FAILED: LINK99 built no table row for $ovl" }
     if ($mapRows[$ovl] -ne $expectRows[$ovl]) {
         throw ("*** BUILD FAILED: {0} maps {1}, expected {2}" -f $ovl, $mapRows[$ovl], $expectRows[$ovl])
     }
 }
-Write-Output "OVL99 table audit: STMT 8/3 9/14 A/3, PREP 8/9 9/10 A/2, CGEN 8/11 9/13 A/1, CLI A/12 (guest)."
+Write-Output "OVL99 table audit: STMT 8/3 9/14 A/3, PREP 8/9 9/10 A/2 B/2, CGEN 8/11 9/13 A/1, CLI A/12 (guest)."
 
 # The CGEN routines must sit in the segments the table maps: ccout in
 # >8000-8FFF, setcodes in >9000-9FFF.  The thunks reach them as ~ccout and

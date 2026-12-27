@@ -41,6 +41,7 @@
 	#define NAMESIZE  16
 
 	extern int eof;
+	extern int ch;
 
 	/*
 	** ==== Structures (phase 1) ====
@@ -80,8 +81,15 @@
 	  char tname[NAMESIZE];
 	  if(isunion == 2) return mdrows(outer);   /* [a][b]... after the first */
 	  if(symname(tname) == 0) {
-	    error("need struct tag");
-	    return INT;
+	    if(ch != '{' || outer == 0) {
+	      error("need struct tag");
+	      return INT;
+	      }
+	    tname[0] = '_';                /* struct { ... }: tag _T<n> */
+	    tname[1] = 'T';
+	    tname[2] = '0' + ntags / 10;
+	    tname[3] = '0' + ntags % 10;
+	    tname[4] = 0;
 	    }
 	  if((tag = dfindtag(tname)) == 0) {
 	    if(ntags >= NUMTAGS) {
