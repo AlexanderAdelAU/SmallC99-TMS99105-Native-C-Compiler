@@ -40,7 +40,7 @@ ALL POINTER TESTS PASSED
 | `ARRTEST.C` — multi-dimensional arrays | 50 | all pass |
 | `DECLTEST.C` — `enum`, `static`, `const`, ANSI functions | 60 | all pass |
 | `INITTEST.C` — local initialisers, macros with arguments | 50 | all pass |
-| `TYPETEST.C` — `typedef` | 41 | all pass (emulator) |
+| `TYPETEST.C` — `typedef` | 41 | all pass |
 | `ERRTEST.C` — error reporting | 3 planted errors | all reported |
 
 ---
