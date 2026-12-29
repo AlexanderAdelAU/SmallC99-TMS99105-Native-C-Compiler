@@ -20,6 +20,9 @@
  *   BDOS     BDOS61.A99 function numbers and FCB layout, with files kept
  *            in a host folder as 512-byte records.  Entered by CALL @>0084
  *            (the application vector), @>02F6 (BGATE) or @>E000.
+ *            Folders (BDOS 6.1) are host subfolders, their IDs kept in
+ *            DIR/.folders: FCB+18 picks the folder, and functions 28
+ *            (RMDIR), 29 (FLSTFLD), 41 (MKDIR) and 42 (CHDIR) work.
  *   Shell    SHELLV65.A99: command line at >0250 ending CR, CMDL_SIZE
  *            including the CR, FREEMEM/MEMLIMIT, the EXE chain-block loader
  *            (LOADERCODE_EXE) and the flat COM loader (segments C/D on
@@ -37,7 +40,13 @@
  *            monitor's own handlers as real context switches; 10-15
  *            (console) stay in C
  *   -k       BDOS calls preserve R0, R2-R8, R11, R12 (by default they
- *            are scribbled on, as the real BDOS is free to do)
+ *            are scribbled on, as the real BDOS is free to do; the
+ *            console calls 1, 2 and 6 never are, as on the board)
+ *   -H IMG   run the real Shell core instead of COMMANDs: IMG is the core
+ *            as assembled at >C000 (raw bytes), entered at >C000 as the
+ *            Disc Monitor's boot does.  The console comes from stdin and
+ *            the run ends when it does.  Command pages are read from the
+ *            disk's SHC folder.  tools/sbcemu/shelltest.sh builds it.
  *   -u SEED  fill all 1MB with pseudo-random bytes first, as real RAM
  *            holds garbage: catches reads of memory nobody initialised
  *   -x FILE  emulate the 9902 UART at CRU >0080 and a host XMODEM sender
@@ -117,6 +126,7 @@ static int keepregs;
 static int realmon;                  /* -M: monitor image loaded, XOPs 0-9 run it */
 static u16 xoptab;                 /* -k: BDOS preserves registers */            /* -u: power-on garbage, not zeros */
 static int running, fault;
+static int shellmode;                /* -H: the real shell core runs at >C000 */
 static const char *hostdir = ".";
 
 static void dumpregs(FILE *f)
@@ -177,7 +187,7 @@ static int conin(void)
     int c;
     fflush(stdout);
     c = getchar();
-    if (c == EOF) return 0x1A;
+    if (c == EOF) { if (shellmode) running = 0; return 0x1A; }
     if (c == '\n') return '\r';         /* the SBC terminal sends CR  */
     return c & 0xFF;
 }
@@ -515,9 +525,100 @@ static void uart_bit(u16 bitaddr, int v)
 
 static u16 dma;
 
+/* Folders (BDOS 6.1): host subfolders of hostdir.  Slot n holds folder
+   ID n+1; the slot table is kept in hostdir/.folders as "ID NAME".  The
+   FCB's byte 18 picks the folder searched: >FE root, >FF/>20/>00 the
+   active one, else that ID.  An open file remembers its folder in the
+   unused byte 19 (>80 | ID), since the host file is found by name.   */
+static char fldname[32][12];            /* 11-byte name, "" = empty   */
+static char fldhost[32][256];
+static int cfld;                        /* active folder, 0 = root    */
+static int opfld;                       /* folder of this BDOS call   */
+static char curdir[1024];
+
+static void setop(int fld)
+{
+    opfld = fld;
+    if (fld == 0) snprintf(curdir, sizeof curdir, "%s", hostdir);
+    else if (fld >= 1 && fld <= 32 && fldname[fld - 1][0])
+        snprintf(curdir, sizeof curdir, "%s/%s", hostdir, fldhost[fld - 1]);
+    else snprintf(curdir, sizeof curdir, "%s/.nofolder", hostdir);
+}
+
+static int fcbfld(u16 fcb, int isopen)
+{
+    u8 t = FRB((u16)(fcb + 18)), o = FRB((u16)(fcb + 19));
+    if (isopen && (o & 0x80)) return o & 0x3F;
+    if (t == 0xFF || t == 0x20 || t == 0) return cfld;
+    if (t == 0xFE) return 0;
+    return t;
+}
+
+static void savefolders(void)
+{
+    char path[1024];
+    FILE *fp;
+    int i;
+    for (i = 0; i < 32 && !fldname[i][0]; i++) ;
+    if (i == 32) return;                        /* no folders: no file */
+    snprintf(path, sizeof path, "%s/.folders", hostdir);
+    if (!(fp = fopen(path, "w"))) return;
+    for (i = 0; i < 32; i++) if (fldname[i][0]) fprintf(fp, "%d %s\n", i + 1, fldhost[i]);
+    fclose(fp);
+}
+
+static int to11(const char *host, char *n11);
+
+static void loadfolders(void)
+{
+    char path[1024], line[300], nm[256], n11[12];
+    FILE *fp;
+    DIR *d;
+    struct dirent *e;
+    int id, i;
+    snprintf(path, sizeof path, "%s/.folders", hostdir);
+    if ((fp = fopen(path, "r"))) {
+        while (fgets(line, sizeof line, fp))
+            if (sscanf(line, "%d %255s", &id, nm) == 2 && id >= 1 && id <= 32 && to11(nm, n11)) {
+                struct stat sb;
+                snprintf(path, sizeof path, "%s/%s", hostdir, nm);
+                if (stat(path, &sb) || !S_ISDIR(sb.st_mode)) continue;
+                memcpy(fldname[id - 1], n11, 11); fldname[id - 1][11] = 0;
+                snprintf(fldhost[id - 1], 256, "%s", nm);
+            }
+        fclose(fp);
+    }
+    if ((d = opendir(hostdir))) {               /* subfolders not listed yet */
+        while ((e = readdir(d))) {
+            struct stat sb;
+            int known = 0;
+            if (e->d_name[0] == '.' || !to11(e->d_name, n11) || n11[8] != ' ') continue;
+            snprintf(path, sizeof path, "%s/%s", hostdir, e->d_name);
+            if (stat(path, &sb) || !S_ISDIR(sb.st_mode)) continue;
+            for (i = 0; i < 32; i++) if (fldname[i][0] && !memcmp(fldname[i], n11, 11)) known = 1;
+            if (known) continue;
+            for (i = 0; i < 32 && fldname[i][0]; i++) ;
+            if (i == 32) break;
+            memcpy(fldname[i], n11, 11); fldname[i][11] = 0;
+            snprintf(fldhost[i], 256, "%s", e->d_name);
+        }
+        closedir(d);
+    }
+    savefolders();
+    setop(0);
+}
+
+static int findfolder(u16 a)                    /* 11-byte name -> ID, 0 */
+{
+    int i;
+    for (i = 0; i < 32; i++)
+        if (fldname[i][0] && !memcmp(fldname[i], mem[0] + a, 11)) return i + 1;
+    return 0;
+}
+
 /* Metadata the host file system cannot hold: the directory's type byte
    and load address.  Kept in memory and in .sbcemu in the host folder. */
-struct meta { char name[12]; int type; int fla; };
+struct meta { char name[12]; int type; int fla; int fld; };
 static struct meta metas[512];
 static int nmeta, metadirty;
 
@@ -546,9 +647,10 @@ static struct meta *findmeta(const char *n11, int create)
 {
     int i;
     for (i = 0; i < nmeta; i++)
-        if (!memcmp(metas[i].name, n11, 11)) return &metas[i];
+        if (metas[i].fld == opfld && !memcmp(metas[i].name, n11, 11)) return &metas[i];
     if (!create || nmeta >= 512) return NULL;
     memcpy(metas[nmeta].name, n11, 11);
+    metas[nmeta].fld = opfld;
     metas[nmeta].name[11] = 0;
     metas[nmeta].type = ext_type(n11);
     metas[nmeta].fla = 0x1000;          /* what XMODEM stamps by default */
@@ -571,14 +673,18 @@ static void loadmeta(void)
     metapath(path, sizeof path);
     if (!(fp = fopen(path, "r"))) return;
     while (fgets(line, sizeof line, fp))
-        if (sscanf(line, "%31s %d %x", nm, &t, &f) == 3 && strlen(nm) == 11) {
+        if (sscanf(line, "%31s %d %x", nm, &t, &f) == 3) {
             struct meta *m;
-            char n11[12];
-            int i;
-            for (i = 0; i < 11; i++) n11[i] = nm[i] == '_' ? ' ' : nm[i];
+            char n11[12], *q = nm;
+            int i, fd = 0;
+            if (strchr(nm, '/')) { fd = atoi(nm); q = strchr(nm, '/') + 1; }
+            if (strlen(q) != 11) continue;
+            for (i = 0; i < 11; i++) n11[i] = q[i] == '_' ? ' ' : q[i];
+            opfld = fd;
             m = findmeta(n11, 1);
             if (m) { m->type = t; m->fla = f; }
         }
+    opfld = 0;
     fclose(fp);
 }
 
@@ -592,6 +698,7 @@ static void savemeta(void)
     if (!(fp = fopen(path, "w"))) return;
     fprintf(fp, "# sbcemu directory metadata: name type load-address\n");
     for (i = 0; i < nmeta; i++) {
+        if (metas[i].fld) fprintf(fp, "%d/", metas[i].fld);
         for (j = 0; j < 11; j++) fputc(metas[i].name[j] == ' ' ? '_' : metas[i].name[j], fp);
         fprintf(fp, " %d %04X\n", metas[i].type, metas[i].fla);
     }
@@ -645,7 +752,7 @@ static int ndir, dircap, dirpos;
 
 static void scandir_host(void)
 {
-    DIR *d = opendir(hostdir);
+    DIR *d = opendir(curdir);
     struct dirent *e;
     char n11[12];
     ndir = 0;
@@ -654,7 +761,7 @@ static void scandir_host(void)
         char p[1024];
         struct stat sb;
         if (!to11(e->d_name, n11)) continue;
-        snprintf(p, sizeof p, "%s/%s", hostdir, e->d_name);
+        snprintf(p, sizeof p, "%s/%s", curdir, e->d_name);
         if (stat(p, &sb) || !S_ISREG(sb.st_mode)) continue;
         if (ndir == dircap) {
             dircap = dircap ? dircap * 2 : 64;
@@ -677,7 +784,7 @@ static const char *hostpath(const char *n11)
     scandir_host();
     for (i = 0; i < ndir; i++)
         if (!memcmp(dirnames[i], n11, 11)) {
-            snprintf(p, sizeof p, "%s/%s", hostdir, hostnames[i]);
+            snprintf(p, sizeof p, "%s/%s", curdir, hostnames[i]);
             return p;
         }
     return NULL;
@@ -703,7 +810,7 @@ static void mkentry(u16 addr, int i)
     long sz;
     struct meta *m = findmeta(dirnames[i], 1);
     int k;
-    snprintf(p, sizeof p, "%s/%s", hostdir, hostnames[i]);
+    snprintf(p, sizeof p, "%s/%s", curdir, hostnames[i]);
     sz = hostsize(p);
     for (k = 0; k < 32; k++) FWB((u16)(addr + k), 0);
     for (k = 0; k < 11; k++) FWB((u16)(addr + k), (u8)dirnames[i][k]);
@@ -711,6 +818,7 @@ static void mkentry(u16 addr, int i)
     FWW((u16)(addr + F_FSB), (u16)(8 + i));
     FWW((u16)(addr + F_FSZ), (u16)((sz + SECT - 1) / SECT));
     FWW((u16)(addr + F_FLA), (u16)m->fla);
+    FWB((u16)(addr + F_FLD), (u8)opfld);
 }
 
 static int search(u16 fcb, int first)
@@ -767,6 +875,19 @@ static u16 bdos(u16 fn, u16 arg)
     int i;
 
     switch (fn) {
+    case 15: case 17: case 18: case 19: case 35:
+        setop(fcbfld(fcb, 0));
+        break;
+    case 16: case 20: case 21: case 33: case 34:
+        setop(fcbfld(fcb, 1));
+        break;
+    case 22: case 23:
+        setop(cfld);
+        break;
+    default:
+        setop(0);
+    }
+    switch (fn) {
     case 0:                                     /* warm boot */
         running = 0;
         return 0;
@@ -774,7 +895,7 @@ static u16 bdos(u16 fn, u16 arg)
         return (u16)conin();
     case 2:                                     /* console out */
         conout(arg & 0xFF);
-        return REG(1);
+        return (u16)((arg & 0xFF) << 8);       /* MCONOUT: char in R1's MSB */
     case 6:                                     /* direct console I/O */
         if ((arg >> 8) == 0xFF) return (u16)conin();
         conout(arg & 0xFF);
@@ -785,6 +906,7 @@ static u16 bdos(u16 fn, u16 arg)
         fcbname(fcb, n11);
         if (!search(fcb, 1)) return 0xFFFF;
         for (i = F_FTY; i < 32; i++) FWB((u16)(fcb + i), FRB((u16)(DIRENT + i)));
+        FWB((u16)(fcb + 19), (u8)(0x80 | opfld));
         FWW((u16)(fcb + F_CBN), 0);
         FWW((u16)(fcb + F_RELR), 0);
         FWW((u16)(fcb + F_RELB), 0);
@@ -810,7 +932,7 @@ static u16 bdos(u16 fn, u16 arg)
         return 0xFFFF;
     case 19:                                    /* erase (first match) */
         if (!search(fcb, 1)) return 0xFFFF;
-        snprintf(p, sizeof p, "%s/%s", hostdir, hostnames[dirpos - 1]);
+        snprintf(p, sizeof p, "%s/%s", curdir, hostnames[dirpos - 1]);
         dropmeta(dirnames[dirpos - 1]);
         return remove(p) ? 0xFFFF : 0;
     case 20:                                    /* read sequential */
@@ -840,7 +962,7 @@ static u16 bdos(u16 fn, u16 arg)
         } else {                                /* folder cannot, so the  */
             char nm[16];                        /* old file is replaced   */
             from11(n11, nm);
-            snprintf(p, sizeof p, "%s/%s", hostdir, nm);
+            snprintf(p, sizeof p, "%s/%s", curdir, nm);
         }
         {
             FILE *fp = fopen(p, "wb");
@@ -850,6 +972,7 @@ static u16 bdos(u16 fn, u16 arg)
         for (i = F_FTY; i < 32; i++) FWB((u16)(fcb + i), 0);
         FWB((u16)(fcb + F_FTY), (u8)make_type(n11));
         FWW((u16)(fcb + F_FSB), 8);
+        FWB((u16)(fcb + 19), (u8)(0x80 | opfld));
         m = findmeta(n11, 1);
         m->type = make_type(n11);
         m->fla = 0;
@@ -863,7 +986,7 @@ static u16 bdos(u16 fn, u16 arg)
         if (!(hp = hostpath(n11))) return 0xFFFF;
         snprintf(p, sizeof p, "%s", hp);
         from11(nn, nm);
-        snprintf(newp, sizeof newp, "%s/%s", hostdir, nm);
+        snprintf(newp, sizeof newp, "%s/%s", curdir, nm);
         if (rename(p, newp)) return 0xFFFF;
         m = findmeta(n11, 0);
         if (m) { memcpy(m->name, nn, 11); metadirty = 1; }
@@ -885,10 +1008,41 @@ static u16 bdos(u16 fn, u16 arg)
         FWW((u16)(fcb + F_RELB), 0);
         FWW((u16)(fcb + F_RELR), FRW((u16)(fcb + F_CRN)));
         return REG(1);
-    case 42:                                    /* change folder: root only */
-        return FRB(fcb) == ' ' ? 0 : 0xFFFF;
-    case 28:
-    case 41:
+    case 42:                                    /* change folder */
+        if (FRB(fcb) == ' ') { cfld = 0; return 0; }
+        if (!(i = findfolder(fcb))) return 0xFFFF;
+        cfld = i;
+        return 0;
+    case 41: {                                  /* make folder */
+        char nm[16];
+        if (findfolder(fcb)) return 0xFFFF;
+        for (i = 0; i < 32 && fldname[i][0]; i++) ;
+        if (i == 32) return 0xFFFF;
+        memcpy(fldname[i], mem[0] + fcb, 11); fldname[i][11] = 0;
+        from11(fldname[i], nm);
+        snprintf(fldhost[i], 256, "%s", nm);
+        snprintf(p, sizeof p, "%s/%s", hostdir, nm);
+        if (mkdir(p, 0777)) { fldname[i][0] = 0; return 0xFFFF; }
+        savefolders();
+        return 0;
+    }
+    case 28: {                                  /* remove folder */
+        if (!(i = findfolder(fcb)) || i == cfld) return 0xFFFF;
+        snprintf(p, sizeof p, "%s/%s", hostdir, fldhost[i - 1]);
+        if (rmdir(p)) return 0xFFFF;
+        fldname[i - 1][0] = 0;
+        savefolders();
+        return 0;
+    }
+    case 29:                                    /* list folder slot */
+        i = FRB(fcb);
+        if (i >= 32) return 0xFFFF;
+        FWB(fcb, (u8)(fldname[i][0] ? i + 1 : 0));
+        {
+            int k;
+            for (k = 0; k < 11; k++) FWB((u16)(fcb + 1 + k), (u8)(fldname[i][0] ? fldname[i][k] : ' '));
+        }
+        return (u16)(fldname[i][0] ? i + 1 : 0);
     default:
         return 0xFFFF;
     }
@@ -1468,6 +1622,56 @@ static int load_exe(const u8 *b, long len, u16 *entry)
     return 0;
 }
 
+static clock_t t0;
+static void runloop(void)
+{
+    running = 1;
+    fault = 0;
+    icount = 0;
+    t0 = clock();
+    while (running) {
+        if (PC < 0x0300 || PC >= 0xE000) {
+            u16 at = PC;
+            if (!shellmode && (at == 0x0080 || at == 0x02F0)) { running = 0; break; }      /* exit */
+            if (at == 0x0084 || at == 0x02F6 || at == 0xE000) {            /* BDOS */
+                u16 r, sp, fn = REG(2), arg = REG(3);
+                char bn[12] = "";
+                if (btrace && fn >= 15 && fn != 26 && arg < 0xFFF0) fcbname(arg, bn);
+                r = bdos(fn, arg);
+                if (uart_on && fn >= 15 && fn <= 22) t_off += t_bdos;   /* the disk takes time */
+                if (btrace && fn > 2)
+                    fprintf(stderr, "BDOS %2u %04X %-11s CRN=%u RELR=%u FSZ=%u -> %04X\n", fn, arg, bn,
+                            FRW((u16)(arg + F_CRN)), FRW((u16)(arg + F_RELR)), FRW((u16)(arg + F_FSZ)), r);
+                /* The real BDOS runs in the caller's workspace and leaves
+                   R0, R2-R8, R11 and R12 as its own code left them (R9,
+                   the frame pointer, and R10 survive); only
+                   R1 (and R3 from SEARCH) mean anything.  Scribble on the
+                   rest so code that keeps a value in a register across a
+                   call that can reach the BDOS fails here as it does on
+                   the board.  -k keeps them instead. */
+                if (!keepregs && fn != 1 && fn != 2 && fn != 6) {   /* console: monitor only */
+                    static const int junk[] = { 0, 2, 4, 5, 6, 7, 8, 11, 12 };
+                    unsigned q;
+                    for (q = 0; q < sizeof junk / sizeof junk[0]; q++)
+                        SETREG(junk[q], 0xDEAD ^ (u16)(q * 0x1111) ^ (u16)icount);
+                    if (!(fn == 17 || fn == 18)) SETREG(3, 0xBEEF ^ (u16)icount);
+                }
+                SETREG(1, r);
+                if (!running) break;
+                sp = FRW((u16)(WP + 20));
+                PC = FRW(sp);
+                FWW((u16)(WP + 20), (u16)(sp + 2));
+                if (at != 0xE000) setst(ST | PSELBIT);   /* BGATE ends PSEL_EN */
+                continue;
+            }
+            if (at >= 0xE000 && !(realmon && at >= 0xF000)) { die("program entered the BDOS/monitor", at); break; }
+        }
+        if (trace) tracestep();
+        execute(fetch());
+        if (++icount >= ilimit) { die("instruction limit reached", PC); break; }
+    }
+}
+
 static int run_command(const char *line)
 {
     char cmd[80], name[16], n11[12], path[1024];
@@ -1478,7 +1682,6 @@ static int run_command(const char *line)
     long len;
     int i, k, type;
     u16 entry;
-    clock_t t0;
 
     /* the shell upper-cases what is typed */
     for (i = 0; line[i] && i < 78; i++) cmd[i] = (char)toupper((u8)line[i]);
@@ -1542,57 +1745,41 @@ static int run_command(const char *line)
     setst(0x0007 | PSELBIT);                    /* LST 7, then PSEL_EN */
     PC = entry;
 
-    running = 1;
-    fault = 0;
-    icount = 0;
-    t0 = clock();
-    while (running) {
-        if (PC < 0x0300 || PC >= 0xE000) {
-            u16 at = PC;
-            if (at == 0x0080 || at == 0x02F0) { running = 0; break; }      /* exit */
-            if (at == 0x0084 || at == 0x02F6 || at == 0xE000) {            /* BDOS */
-                u16 r, sp, fn = REG(2), arg = REG(3);
-                char bn[12] = "";
-                if (btrace && fn >= 15 && fn != 26 && arg < 0xFFF0) fcbname(arg, bn);
-                r = bdos(fn, arg);
-                if (uart_on && fn >= 15 && fn <= 22) t_off += t_bdos;   /* the disk takes time */
-                if (btrace && fn > 2)
-                    fprintf(stderr, "BDOS %2u %04X %-11s CRN=%u RELR=%u FSZ=%u -> %04X\n", fn, arg, bn,
-                            FRW((u16)(arg + F_CRN)), FRW((u16)(arg + F_RELR)), FRW((u16)(arg + F_FSZ)), r);
-                /* The real BDOS runs in the caller's workspace and leaves
-                   R0, R2-R8, R11 and R12 as its own code left them (R9,
-                   the frame pointer, and R10 survive); only
-                   R1 (and R3 from SEARCH) mean anything.  Scribble on the
-                   rest so code that keeps a value in a register across a
-                   call that can reach the BDOS fails here as it does on
-                   the board.  -k keeps them instead. */
-                if (!keepregs) {
-                    static const int junk[] = { 0, 2, 4, 5, 6, 7, 8, 11, 12 };
-                    unsigned q;
-                    for (q = 0; q < sizeof junk / sizeof junk[0]; q++)
-                        SETREG(junk[q], 0xDEAD ^ (u16)(q * 0x1111) ^ (u16)icount);
-                    if (!(fn == 17 || fn == 18)) SETREG(3, 0xBEEF ^ (u16)icount);
-                }
-                SETREG(1, r);
-                if (!running) break;
-                sp = FRW((u16)(WP + 20));
-                PC = FRW(sp);
-                FWW((u16)(WP + 20), (u16)(sp + 2));
-                if (at != 0xE000) setst(ST | PSELBIT);   /* BGATE ends PSEL_EN */
-                continue;
-            }
-            if (at >= 0xE000 && !(realmon && at >= 0xF000)) { die("program entered the BDOS/monitor", at); break; }
-        }
-        if (trace) tracestep();
-        execute(fetch());
-        if (++icount >= ilimit) { die("instruction limit reached", PC); break; }
-    }
+    runloop();
     fflush(stdout);
     if (stats) {
         double secs = (double)(clock() - t0) / CLOCKS_PER_SEC;
         fprintf(stderr, "sbcemu: %s: %llu instructions, %.2f s, %.1f M/s\n",
                 name, icount, secs, secs > 0 ? icount / secs / 1e6 : 0.0);
     }
+    savemeta();
+    return fault;
+}
+
+/* -H: run the real shell core.  The image is the core as assembled at
+   >C000 (raw bytes); it is entered at >C000 as the Disc Monitor's boot
+   does, and runs until the console input ends. */
+static const char *shellimg;
+static int run_shell(void)
+{
+    u8 *img;
+    long len;
+    int i;
+    if (!(img = slurp(shellimg, &len)) || len > 0x2000) {
+        fprintf(stderr, "sbcemu: cannot read shell image %s\n", shellimg);
+        return 1;
+    }
+    shellmode = 1;
+    for (i = 0; i < 16; i++) mapreg[i] = 0;
+    for (i = 0; i < len; i++) mem[0][0xC000 + i] = img[i];
+    free(img);
+    WP = 0x0230;
+    ST = 0;
+    remap();
+    PC = 0xC000;
+    runloop();
+    fflush(stdout);
+    if (stats) fprintf(stderr, "sbcemu: shell: %llu instructions\n", icount);
     savemeta();
     return fault;
 }
@@ -1609,6 +1796,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-t")) trace = 1;
         else if (!strcmp(argv[i], "-b")) btrace = 1;
         else if (!strcmp(argv[i], "-k")) keepregs = 1;
+        else if (!strcmp(argv[i], "-H") && i + 1 < argc) shellimg = argv[++i];
         else if (!strcmp(argv[i], "-M") && i + 1 < argc) {
             FILE *mf = fopen(argv[++i], "rb");
             int k, t;
@@ -1648,8 +1836,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-u") && i + 1 < argc) fillseed = (unsigned)strtoul(argv[++i], 0, 0) | 1;
         else { fprintf(stderr, "sbcemu: unknown option %s\n", argv[i]); return 2; }
     }
-    if (i >= argc) {
-        fprintf(stderr, "usage: sbcemu [-d dir] [-m Minstr] [-r] [-s] [-t] [-b] [-k] [-M monitor.img] [-u seed] [-x|-X file [-C us] [-S ms] [-T ms] [-K] [-E blk]] \"COMMAND ARGS\" ...\n");
+    if (i >= argc && !shellimg) {
+        fprintf(stderr, "usage: sbcemu [-d dir] [-m Minstr] [-r] [-s] [-t] [-b] [-k] [-M monitor.img] [-u seed] [-x|-X file [-C us] [-S ms] [-T ms] [-K] [-E blk]] \"COMMAND ARGS\" ...\n       sbcemu [options] -H shell.img < keys\n");
         return 2;
     }
     if (fillseed) {
@@ -1661,7 +1849,9 @@ int main(int argc, char **argv)
                 mem[pg][k] = (u8)x;
             }
     }
+    loadfolders();
     loadmeta();
+    if (shellimg) { rc = run_shell(); savefolders(); return rc; }
     for (; i < argc; i++)
         if (run_command(argv[i])) { rc = 1; break; }
     savemeta();

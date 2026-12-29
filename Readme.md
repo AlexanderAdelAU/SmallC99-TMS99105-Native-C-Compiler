@@ -493,6 +493,15 @@ The regression suite built on it:
 Every change is proved there before it reaches the SBC; so far every result
 on the hardware has matched the emulator exactly.
 
+`sbcemu` also runs the real Shell core (`-H`), with BDOS folders as host
+subfolders. `tools/sbcemu/shelltest.sh -s TMS99105-SBC -b BINDIR` assembles
+the core and its ten command pages from a TMS99105-SBC checkout, and types 28
+scripted key sequences at it:
+
+- the line editor and history (VT100 keys and their control-key forms);
+- `[FOLDER]NAME`, `PATH` and the Root fallback;
+- a `.PRO` found through `PATH`, and the command pages.
+
 ---
 
 ## Repository layout
